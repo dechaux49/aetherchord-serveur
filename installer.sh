@@ -16,8 +16,8 @@ if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
 
 dire "1/6 Paquets nécessaires"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq curl unzip git ufw ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+apt-get -o DPkg::Lock::Timeout=900 update -qq
+apt-get -o DPkg::Lock::Timeout=900 install -y -qq curl unzip git ufw ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 
 dire "2/6 Compte dédié au jeu"
 id aetherchord >/dev/null 2>&1 || useradd --system --home-dir /var/lib/aetherchord --create-home --shell /usr/sbin/nologin aetherchord
@@ -119,8 +119,8 @@ dire "Page du jeu sécurisée (Caddy, certificat gratuit Let's Encrypt)"
 if ! command -v caddy >/dev/null 2>&1; then
   curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -qq
-  apt-get install -y -qq caddy >/dev/null
+  apt-get -o DPkg::Lock::Timeout=900 update -qq
+  apt-get -o DPkg::Lock::Timeout=900 install -y -qq caddy >/dev/null
 fi
 IP_PUBLIQUE=$(hostname -I | tr ' ' '\n' | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$')
 cat > /etc/caddy/Caddyfile <<CADDY
