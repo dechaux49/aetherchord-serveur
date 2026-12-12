@@ -1,6 +1,6 @@
-# Aetherchord — serveur de jeu
+# AERION: Convergence — serveur de jeu
 
-Ce dépôt contient **uniquement** le jeu déjà compilé (`aetherchord.pck`) et le script qui installe le serveur sur un VPS Ubuntu.
+Ce dépôt contient **uniquement** le jeu déjà compilé (`aetherchord.pck`, et la page web dans `web/`) et le script qui installe le serveur sur un VPS Ubuntu.
 Le code source du jeu n'est pas ici.
 
 Installation (sur le VPS) :

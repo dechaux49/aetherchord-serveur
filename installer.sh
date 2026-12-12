@@ -17,7 +17,7 @@ if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
 dire "1/6 Paquets nécessaires"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl unzip git ufw ca-certificates >/dev/null
+apt-get install -y -qq curl unzip git ufw ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 
 dire "2/6 Compte dédié au jeu"
 id aetherchord >/dev/null 2>&1 || useradd --system --home-dir /var/lib/aetherchord --create-home --shell /usr/sbin/nologin aetherchord
@@ -81,9 +81,14 @@ avant=$(git -C "$D" rev-parse HEAD)
 git -C "$D" fetch -q origin main
 apres=$(git -C "$D" rev-parse origin/main)
 if [ "$avant" != "$apres" ]; then
+  installateur_change=$(git -C "$D" diff --name-only "$avant" "$apres" -- installer.sh)
   git -C "$D" reset -q --hard origin/main
   chmod -R a+rX "$D"
-  systemctl restart aetherchord
+  if [ -n "$installateur_change" ]; then
+    bash "$D/installer.sh"
+  else
+    systemctl restart aetherchord
+  fi
   echo "Mise à jour : $(cat "$D/VERSION" 2>/dev/null)"
 fi
 MAJ
@@ -110,16 +115,57 @@ systemctl daemon-reload
 systemctl enable -q --now aetherchord.service aetherchord-maj.timer
 systemctl restart aetherchord.service
 
-dire "6/6 Pare-feu (SSH + jeu seulement)"
+dire "Page du jeu sécurisée (Caddy, certificat gratuit Let's Encrypt)"
+if ! command -v caddy >/dev/null 2>&1; then
+  curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -fsSL 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' -o /etc/apt/sources.list.d/caddy-stable.list
+  apt-get update -qq
+  apt-get install -y -qq caddy >/dev/null
+fi
+IP_PUBLIQUE=$(hostname -I | tr ' ' '\n' | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$')
+cat > /etc/caddy/Caddyfile <<CADDY
+# Page du jeu et liaison sécurisée vers le serveur de jeu (géré par installer.sh)
+$IP_PUBLIQUE {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	encode zstd gzip
+	handle /ws* {
+		reverse_proxy 127.0.0.1:$PORT_JEU
+	}
+	handle {
+		root * $BASE/depot/web
+		file_server
+		header Cache-Control "no-cache"
+	}
+}
+CADDY
+caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
+systemctl enable -q caddy
+systemctl reload caddy 2>/dev/null || systemctl restart caddy
+echo "Adresse du jeu : https://$IP_PUBLIQUE/"
+
+dire "6/6 Pare-feu (SSH + web + jeu)"
 ufw allow OpenSSH >/dev/null
 ufw allow $PORT_JEU/tcp >/dev/null
+ufw allow 80/tcp >/dev/null
+ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 ufw status | sed -n 1,8p
 
 sleep 4
 dire "RÉSULTAT"
 if systemctl is-active --quiet aetherchord && journalctl -u aetherchord --since "-1min" --no-pager | grep -q SERVEUR_PRET; then
-  echo "SERVEUR EN MARCHE sur le port $PORT_JEU. Tout est bon."
+  echo "SERVEUR EN MARCHE sur le port $PORT_JEU."
+  sleep 8
+  if curl -fsS -o /dev/null "https://$IP_PUBLIQUE/"; then
+    echo "PAGE DU JEU EN LIGNE : https://$IP_PUBLIQUE/"
+  else
+    echo "Page pas encore prête (certificat en cours). Réessaie le lien dans 1 minute : https://$IP_PUBLIQUE/"
+    journalctl -u caddy --since "-3min" --no-pager | grep -iE "error|obtain|certificate" | tail -5
+  fi
 else
   echo "PROBLÈME : le serveur ne tourne pas. Envoie une capture de ceci à Claude :"
   systemctl status aetherchord --no-pager -l | tail -15
