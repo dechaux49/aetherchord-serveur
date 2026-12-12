@@ -1,0 +1,126 @@
+#!/bin/bash
+# Installation du serveur de jeu Aetherchord sur Ubuntu.
+# Usage (sur le VPS) : curl -fsSL https://raw.githubusercontent.com/dechaux49/aetherchord-serveur/main/installer.sh | sudo bash
+# Le script peut être relancé sans danger : il remet tout en ordre.
+set -euo pipefail
+
+DEPOT_URL="https://github.com/dechaux49/aetherchord-serveur.git"
+GODOT_URL="https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
+GODOT_SHA512="3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b"
+PORT_JEU=24567
+BASE=/opt/aetherchord
+
+dire() { echo; echo "=== $* ==="; }
+
+if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
+
+dire "1/6 Paquets nécessaires"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq curl unzip git ufw ca-certificates >/dev/null
+
+dire "2/6 Compte dédié au jeu"
+id aetherchord >/dev/null 2>&1 || useradd --system --home-dir /var/lib/aetherchord --create-home --shell /usr/sbin/nologin aetherchord
+mkdir -p "$BASE/bin"
+
+dire "3/6 Moteur Godot 4.8 officiel (vérifié par empreinte)"
+if [ ! -x "$BASE/bin/godot" ]; then
+  tmp=$(mktemp -d)
+  curl -fsSL -o "$tmp/godot.zip" "$GODOT_URL"
+  echo "$GODOT_SHA512  $tmp/godot.zip" | sha512sum -c --quiet -
+  unzip -q "$tmp/godot.zip" -d "$tmp"
+  install -m 755 "$tmp/Godot_v4.8-stable_linux.x86_64" "$BASE/bin/godot"
+  rm -rf "$tmp"
+fi
+echo "Godot prêt."
+
+dire "4/6 Données du jeu"
+if [ -d "$BASE/depot/.git" ]; then
+  git -C "$BASE/depot" fetch -q origin main && git -C "$BASE/depot" reset -q --hard origin/main
+else
+  rm -rf "$BASE/depot"
+  git clone -q --depth 1 "$DEPOT_URL" "$BASE/depot"
+fi
+chown -R root:root "$BASE"
+chmod -R a+rX "$BASE"
+echo "Version : $(cat "$BASE/depot/VERSION" 2>/dev/null || echo inconnue)"
+
+dire "5/6 Service qui démarre tout seul"
+cat > /etc/systemd/system/aetherchord.service <<UNIT
+[Unit]
+Description=Serveur de jeu Aetherchord
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=aetherchord
+Group=aetherchord
+Environment=HOME=/var/lib/aetherchord
+WorkingDirectory=/var/lib/aetherchord
+ExecStart=$BASE/bin/godot --headless --main-pack $BASE/depot/aetherchord.pck -- --server --port=$PORT_JEU
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/aetherchord
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /usr/local/bin/aetherchord-maj <<'MAJ'
+#!/bin/bash
+# Mise à jour automatique : récupère la dernière version publiée et redémarre le jeu si elle a changé.
+set -euo pipefail
+D=/opt/aetherchord/depot
+avant=$(git -C "$D" rev-parse HEAD)
+git -C "$D" fetch -q origin main
+apres=$(git -C "$D" rev-parse origin/main)
+if [ "$avant" != "$apres" ]; then
+  git -C "$D" reset -q --hard origin/main
+  chmod -R a+rX "$D"
+  systemctl restart aetherchord
+  echo "Mise à jour : $(cat "$D/VERSION" 2>/dev/null)"
+fi
+MAJ
+chmod 755 /usr/local/bin/aetherchord-maj
+
+cat > /etc/systemd/system/aetherchord-maj.service <<UNIT
+[Unit]
+Description=Mise à jour du serveur Aetherchord
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/aetherchord-maj
+UNIT
+cat > /etc/systemd/system/aetherchord-maj.timer <<UNIT
+[Unit]
+Description=Vérifie les mises à jour d'Aetherchord toutes les 5 minutes
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable -q --now aetherchord.service aetherchord-maj.timer
+systemctl restart aetherchord.service
+
+dire "6/6 Pare-feu (SSH + jeu seulement)"
+ufw allow OpenSSH >/dev/null
+ufw allow $PORT_JEU/tcp >/dev/null
+ufw --force enable >/dev/null
+ufw status | sed -n 1,8p
+
+sleep 4
+dire "RÉSULTAT"
+if systemctl is-active --quiet aetherchord && journalctl -u aetherchord --since "-1min" --no-pager | grep -q SERVEUR_PRET; then
+  echo "SERVEUR EN MARCHE sur le port $PORT_JEU. Tout est bon."
+else
+  echo "PROBLÈME : le serveur ne tourne pas. Envoie une capture de ceci à Claude :"
+  systemctl status aetherchord --no-pager -l | tail -15
+fi
