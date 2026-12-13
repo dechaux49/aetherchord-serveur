@@ -4,7 +4,9 @@
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, user-scalable=no, initial-scale=1.0">
 		<title>AERION: Convergence — prototype</title>
-		<meta name="claude:search" content="AERION: Convergence, prototype jouable d'un jeu de rôle d'action en 3D. On choisit une Légende parmi cinq (Orin, Selya, Naëlle, Iko, Vesper), on explore la Vallée des Origines (village d'Aube-Rive, phare, pont, forêts), on parle aux habitants et on suit leurs quêtes, on combat des loups avec des sorts. Jeu d'action, RPG, aventure, essai sur téléphone.">
+		<meta name="claude:search" content="AERION: Convergence, prototype jouable d'un jeu de rôle d'action en 3D. On choisit une Légende parmi cinq (Orin, Selya, Naëlle, Iko, Vesper), on explore la Vallée des Origines (Village de la Rive, phare, pont, forêts), on parle aux habitants et on suit leurs quêtes, on combat des loups avec des sorts. Jeu d'action, RPG, aventure, essai sur téléphone.">
+		<link rel="preload" href="index.wasm" as="fetch" type="application/wasm" crossorigin>
+		<link rel="preload" href="index.pck" as="fetch" crossorigin>
 		<style>
 html, body, #canvas {
 	margin: 0;
@@ -107,14 +109,14 @@ body {
 		<div id="status">
 			<img id="status-splash" class="show-image--false fullsize--true use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
-			<div id="status-label" style="position:absolute;left:0;right:0;bottom:calc(10% + 2.2rem);text-align:center;font:600 1.05rem system-ui,sans-serif;color:#cfe9ff">Chargement d'AERION…<br><span style="font-weight:400;font-size:.85rem;color:#9fb3c8">environ 95 Mo la première fois</span></div>
+			<div id="status-label" style="position:absolute;left:0;right:0;bottom:calc(10% + 2.2rem);text-align:center;font:600 1.05rem system-ui,sans-serif;color:#cfe9ff">Chargement d'AERION…<br><span style="font-weight:400;font-size:.85rem;color:#9fb3c8">environ 96 Mo la première fois (en cache ensuite)</span></div>
 			<div id="status-notice"></div>
 		</div>
 
 		<script>window.AERION_SERVER=(location.protocol==='https:'?'wss://'+location.host+'/ws':'');</script>
 <script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":62874036,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":64832104,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
 
