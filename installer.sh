@@ -123,9 +123,12 @@ if ! command -v caddy >/dev/null 2>&1; then
   apt-get -o DPkg::Lock::Timeout=900 install -y -qq caddy >/dev/null
 fi
 IP_PUBLIQUE=$(hostname -I | tr ' ' '\n' | grep -m1 -E '^[0-9]+(\.[0-9]+){3}$')
+# Nom du serveur (zone DNS OVH de castawayminer.com, entrée A « jeu » -> adresse du VPS, 15/12/2026) :
+# certificat reconnu partout, plus d'avertissement dans les navigateurs. L'adresse en chiffres reste servie.
+DOMAINE_JEU="jeu.castawayminer.com"
 cat > /etc/caddy/Caddyfile <<CADDY
 # Page du jeu et liaison sécurisée vers le serveur de jeu (géré par installer.sh)
-$IP_PUBLIQUE {
+$DOMAINE_JEU, $IP_PUBLIQUE {
 	tls {
 		issuer acme {
 			profile shortlived
@@ -145,7 +148,7 @@ CADDY
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
 systemctl enable -q caddy
 systemctl reload caddy 2>/dev/null || systemctl restart caddy
-echo "Adresse du jeu : https://$IP_PUBLIQUE/"
+echo "Adresse du jeu : https://$DOMAINE_JEU/ (ou https://$IP_PUBLIQUE/)"
 
 dire "6/6 Pare-feu (SSH + web + jeu)"
 ufw allow OpenSSH >/dev/null
