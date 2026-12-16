@@ -109,17 +109,17 @@ body {
 		<div id="status">
 			<img id="status-splash" class="show-image--false fullsize--true use-filter--true" src="index.png" alt="">
 			<progress id="status-progress"></progress>
-			<div id="status-label" style="position:absolute;left:0;right:0;bottom:calc(10% + 2.2rem);text-align:center;font:600 1.05rem system-ui,sans-serif;color:#cfe9ff">Chargement d'AERION…<br><span style="font-weight:400;font-size:.85rem;color:#9fb3c8">environ 156 Mo la première fois (en cache ensuite)</span></div>
-			<div id="status-notice"></div>
+			<div id="status-label" style="position:absolute;left:0;right:0;bottom:calc(10% + 2.2rem);text-align:center;font:600 1.05rem system-ui,sans-serif;color:#cfe9ff">Chargement d'AERION…<br><span style="font-weight:400;font-size:.85rem;color:#9fb3c8">environ 150 Mo la première fois (en cache ensuite)</span></div>
+			<div id="status-notice" role="alert"></div>
 		</div>
 
 		<script>window.AERION_SERVER=(location.protocol==='https:'?'wss://'+location.host+'/ws':'');</script>
 <script src="index.js"></script>
 		<script>
-const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":132417948,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const GODOT_CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":125908312,"index.wasm":32012415},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 const engine = new Engine(GODOT_CONFIG);
-		const PACK_PARTS = [["index.pck.0", 80000000], ["index.pck.1", 52417948]];
+		const PACK_PARTS = [["index.pck.0", 80000000], ["index.pck.1", 45908312]];
 		function startFromParts(options) {
 			engine.config.update(options);
 			const total = PACK_PARTS.reduce((a, p) => a + p[1], 0); const whole = new Uint8Array(total); let got = 0;
@@ -164,6 +164,8 @@ const engine = new Engine(GODOT_CONFIG);
 		statusOverlay.style.visibility = 'visible';
 		statusProgress.style.display = mode === 'progress' ? 'block' : 'none';
 		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
+		const sl = document.getElementById('status-label');
+		if (sl) sl.style.display = mode === 'progress' ? 'block' : 'none';
 		statusMode = mode;
 	}
 
