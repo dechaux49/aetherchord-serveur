@@ -12,4 +12,6 @@ Le serveur vérifie ce dépôt toutes les 5 minutes et se met à jour tout seul.
 Depuis la v0.11.1, `aetherchord.pck` est le **paquet serveur allégé** (export « serveur dédié », images et maillages remplacés par des coquilles vides) : 26,7 Mo.
 
 
+v0.13.0 (révisions 127 et 128) : protocole 5 — bestiaire (Loup Cendré, Scarabées, Veilleurs), Galeries des Murmures et la Sentinelle (Rupture), Puits de cuivre, pêche, métiers, monture Arpenteur, duels, quêtes M11–M12 et S06–S18, 176 répliques de villageois. Paquet serveur : 30.1 Mo.
+
 v0.12.0 (révisions 123 à 126) : protocole 4 — comptes de joueurs, économie (Sac, HDV, Bourse, marchands, échanges, épicerie, forgemagie, pods, paliers, quêtes libres), bouton « Signaler un bug » (texte + vocal + capture) relié à Sentry. Paquet serveur : 29.8 Mo.
