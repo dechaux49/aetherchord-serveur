@@ -8,3 +8,5 @@ Installation (sur le VPS) :
     curl -fsSL https://raw.githubusercontent.com/dechaux49/aetherchord-serveur/main/installer.sh | sudo bash
 
 Le serveur vérifie ce dépôt toutes les 5 minutes et se met à jour tout seul.
+
+Depuis la v0.11.1, `aetherchord.pck` est le **paquet serveur allégé** (export « serveur dédié », images et maillages remplacés par des coquilles vides) : 26,7 Mo.
