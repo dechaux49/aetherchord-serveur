@@ -10,3 +10,6 @@ Installation (sur le VPS) :
 Le serveur vérifie ce dépôt toutes les 5 minutes et se met à jour tout seul.
 
 Depuis la v0.11.1, `aetherchord.pck` est le **paquet serveur allégé** (export « serveur dédié », images et maillages remplacés par des coquilles vides) : 26,7 Mo.
+
+
+v0.12.0 (révisions 123 à 126) : protocole 4 — comptes de joueurs, économie (Sac, HDV, Bourse, marchands, échanges, épicerie, forgemagie, pods, paliers, quêtes libres), bouton « Signaler un bug » (texte + vocal + capture) relié à Sentry. Paquet serveur : 29.8 Mo.

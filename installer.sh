@@ -57,7 +57,7 @@ User=aetherchord
 Group=aetherchord
 Environment=HOME=/var/lib/aetherchord
 WorkingDirectory=/var/lib/aetherchord
-ExecStart=$BASE/bin/godot --headless --main-pack $BASE/depot/aetherchord.pck -- --server --port=$PORT_JEU
+ExecStart=$BASE/bin/godot --headless --main-pack $BASE/depot/aetherchord.pck -- --server --port=$PORT_JEU --max-players=100 --rapport=1
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes
