@@ -14,6 +14,32 @@ dire() { echo; echo "=== $* ==="; }
 
 if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
 
+# Rév. 136 — dépannage à distance (le serveur de jeu ne répondait plus, 18/12/2026) : on libère la place disque
+# que les mises à jour successives accumulent, on remet le service à zéro, et on dépose un rapport lisible par Claude
+# (fichier à nom aléatoire, supprimé à la mise à jour suivante).
+DIAG="$BASE/depot/web/diag-aa63b11b067d8bf8d5fde9c6.txt"
+(
+  set +e
+  echo "== avant réparation $(date -u) =="
+  df -h / /opt /var 2>&1; free -m; uptime
+  systemctl status aetherchord --no-pager -l 2>&1 | tail -25
+  journalctl -u aetherchord -n 80 --no-pager 2>&1 | grep -vE "ALSA|audio_driver" | tail -60
+  journalctl -u aetherchord-maj -n 15 --no-pager 2>&1
+  du -sh "$BASE/depot/.git" /var/lib/aetherchord /var/log/journal 2>&1
+  ls -la /var/lib/aetherchord/.local/share/godot/app_userdata/*/ 2>&1 | head -20
+  dmesg 2>/dev/null | grep -iE "oom|killed process" | tail -5
+  echo "== réparation =="
+  journalctl --vacuum-size=200M 2>&1 | tail -1
+  apt-get clean 2>&1
+  git -C "$BASE/depot" reflog expire --expire=now --all 2>&1
+  git -C "$BASE/depot" gc --prune=now -q 2>&1
+  du -sh "$BASE/depot/.git" 2>&1; df -h / 2>&1
+  systemctl reset-failed aetherchord 2>&1
+) > "$DIAG" 2>&1 || true
+chmod 644 "$DIAG" 2>/dev/null || true
+# Second relevé 2 min 30 après la remise en route (minuterie systemd indépendante de ce script).
+systemd-run --quiet --on-active=150 --unit=aetherchord-diag-$$ /bin/bash -c "{ echo; echo '== après remise en route' \$(date -u) '=='; systemctl status aetherchord --no-pager -l | tail -15; journalctl -u aetherchord -n 40 --no-pager | grep -vE 'ALSA|audio_driver' | tail -30; ss -ltnp | grep 24567; } >> '$DIAG' 2>&1" 2>/dev/null || true
+
 dire "1/6 Paquets nécessaires"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o DPkg::Lock::Timeout=900 update -qq
