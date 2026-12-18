@@ -12,6 +12,8 @@ Le serveur vérifie ce dépôt toutes les 5 minutes et se met à jour tout seul.
 Depuis la v0.11.1, `aetherchord.pck` est le **paquet serveur allégé** (export « serveur dédié », images et maillages remplacés par des coquilles vides) : 26,7 Mo.
 
 
+v0.15.0 (révisions 131 à 134) : protocole 5 — refonte visuelle : les 5 Légendes, 14 villageois, loup, cerf, sanglier, monstres, objets de récolte, décor, forge (enclume, râtelier d'armes), compagnons, drone d'Iko, salissures des maisons, icônes d'objets ; faune vivante, récolte en deux temps, marchés locaux, coups placés, menu réorganisé et carte de la Région 1. Paquet serveur : 39.1 Mo.
+
 v0.14.0 (révisions 129 et 130) : protocole 5 — 8 créatures retravaillées (Loup gris et Cendré, Sanglier des Frênes, Veilleur de Semis, Cerf-Relais, Golem d'Arche, Scarabée, Sentinelle) et anguilles d'Aether, quêtes S19–S22, 31 planches d'effets de sorts, compétences actives en duel, étage visitable dans 18 maisons. Paquet serveur : 31.3 Mo.
 
 v0.13.0 (révisions 127 et 128) : protocole 5 — bestiaire (Loup Cendré, Scarabées, Veilleurs), Galeries des Murmures et la Sentinelle (Rupture), Puits de cuivre, pêche, métiers, monture Arpenteur, duels, quêtes M11–M12 et S06–S18, 176 répliques de villageois. Paquet serveur : 30.1 Mo.
