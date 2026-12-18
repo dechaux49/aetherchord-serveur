@@ -14,8 +14,6 @@ dire() { echo; echo "=== $* ==="; }
 
 if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
 
-# Rév. 136 — le dépannage du 18/12 est terminé (le serveur tournait) : on efface son rapport.
-rm -f "$BASE"/depot/web/diag-*.txt
 
 dire "1/6 Paquets nécessaires"
 export DEBIAN_FRONTEND=noninteractive
@@ -39,7 +37,7 @@ echo "Godot prêt."
 
 dire "4/6 Données du jeu"
 if [ -d "$BASE/depot/.git" ]; then
-  git -C "$BASE/depot" fetch -q origin main && git -C "$BASE/depot" reset -q --hard origin/main
+  git -C "$BASE/depot" fetch -q --depth 1 origin main && git -C "$BASE/depot" reset -q --hard origin/main
 else
   rm -rf "$BASE/depot"
   git clone -q --depth 1 "$DEPOT_URL" "$BASE/depot"
@@ -75,13 +73,18 @@ MemoryMax=2G
 WantedBy=multi-user.target
 UNIT
 
+# Rév. 136 — journaux du système plafonnés à 300 Mo (les plus anciens sont effacés tout seuls).
+mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nSystemMaxUse=300M\n' > /etc/systemd/journald.conf.d/aetherchord.conf
+systemctl restart systemd-journald || true
+
 cat > /usr/local/bin/aetherchord-maj <<'MAJ'
 #!/bin/bash
 # Mise à jour automatique : récupère la dernière version publiée et redémarre le jeu si elle a changé.
 set -euo pipefail
 D=/opt/aetherchord/depot
 avant=$(git -C "$D" rev-parse HEAD)
-git -C "$D" fetch -q origin main
+git -C "$D" fetch -q --depth 1 origin main
 apres=$(git -C "$D" rev-parse origin/main)
 if [ "$avant" != "$apres" ]; then
   installateur_change=$(git -C "$D" diff --name-only "$avant" "$apres" -- installer.sh)
@@ -93,6 +96,10 @@ if [ "$avant" != "$apres" ]; then
     systemctl restart aetherchord
   fi
   echo "Mise à jour : $(cat "$D/VERSION" 2>/dev/null)"
+  # Rév. 136 — place disque : on ne garde que la version en ligne (les anciennes s'accumulaient, ~200 Mo chacune).
+  git -C "$D" reflog expire --expire=now --all || true
+  git -C "$D" gc --prune=now -q || true
+  apt-get clean || true
 fi
 MAJ
 chmod 755 /usr/local/bin/aetherchord-maj
