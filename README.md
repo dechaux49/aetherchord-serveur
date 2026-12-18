@@ -12,6 +12,7 @@ Le serveur vérifie ce dépôt toutes les 5 minutes et se met à jour tout seul.
 Depuis la v0.11.1, `aetherchord.pck` est le **paquet serveur allégé** (export « serveur dédié », images et maillages remplacés par des coquilles vides) : 26,7 Mo.
 
 
+v0.17.0 (révision 136) : protocole 5 — Atelier des métiers d'artisan (forgeron, menuisier, tanneur, alchimiste, cuisinier : 20 recettes, 20 nouveaux objets), Bestiaire, icône de métier contextuelle, assise sur tabourets et lits, âtres refaits, pluie arrêtée sous les toits, rivière adoucie, chemins fondus, aqueduc assis dans le relief, chemin du sud éloigné de la berge, loups replacés hors de l'eau, menu en arrière-plan. Paquet serveur : 39.6 Mo.
 v0.16.0 (révision 135) : protocole 5 — les 5 Légendes animées avec 83 mouvements réalistes (marche, course, attente, combos, coups lourds, sorts, esquives, blessures, mort), effets de sorts renforcés (éclair, ondes de choc, étincelles, débris, cercles runiques, secousse), catalyseur flottant de Selya. Paquet serveur : 39.6 Mo.
 
 v0.15.0 (révisions 131 à 134) : protocole 5 — refonte visuelle : les 5 Légendes, 14 villageois, loup, cerf, sanglier, monstres, objets de récolte, décor, forge (enclume, râtelier d'armes), compagnons, drone d'Iko, salissures des maisons, icônes d'objets ; faune vivante, récolte en deux temps, marchés locaux, coups placés, menu réorganisé et carte de la Région 1. Paquet serveur : 39.1 Mo.
