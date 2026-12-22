@@ -11,6 +11,24 @@ Le serveur vérifie ce dépôt toutes les 5 minutes et se met à jour tout seul.
 
 Depuis la v0.11.1, `aetherchord.pck` est le **paquet serveur allégé** (export « serveur dédié », images et maillages remplacés par des coquilles vides) : 26,7 Mo.
 
+## Sauvegardes sur le serveur (depuis la v0.20.0)
+
+Le serveur garde tout seul, dans `/var/backups/aetherchord/` :
+
+- `donnees/` : les **3 copies vérifiées les plus récentes** des données des joueurs (une par jour vers 03 h 40 UTC, une avant chaque nouvelle version, une à l'installation). Les plus anciennes sont effacées, mais seulement après qu'une nouvelle copie a été vérifiée.
+- `versions/` : les **3 versions précédentes du jeu** (paquet serveur, page web, installateur), mises de côté au moment où une nouvelle version arrive.
+
+Commandes (sur le VPS, en administrateur) :
+
+    aetherchord-sauvegarde            # fait une copie tout de suite
+    aetherchord-restaurer             # liste les copies ; avec un nom de copie : la remet en place
+    aetherchord-version               # liste les versions gardées ; avec un nom : la remet en ligne (et met les mises à jour en pause)
+    systemctl start aetherchord-maj.timer   # reprend les mises à jour automatiques
+
+**Règle de publication** : une nouvelle version commence quand le fichier `VERSION` change ; c'est ce changement qui déclenche la copie des données et la mise de côté de la version qui s'en va. La bonne façon de publier : envoyer les fichiers en plusieurs petits envois sur une **branche provisoire** (`publication-x.y.z`), puis avancer `main` d'un seul coup — le serveur reçoit alors la version entière en une fois, jamais une page à moitié mise à jour. À défaut (envois directs sur `main`), le **premier** envoi doit être celui qui change `VERSION`, et `installer.sh`, s'il change, part en dernier. Si la copie des données échoue, la mise à jour attend (nouvel essai toutes les 5 minutes) ; au bout d'une heure elle passe quand même, pour qu'un serveur en difficulté puisse toujours recevoir sa réparation.
+
+
+v0.20.0 (révision 140) : protocole 10 — histoire à preuves (53 étapes : le serveur vérifie forage, voile, observation, signal, bête calmée ou contournée), Marées au format de la Bible avec deux gardiens (Veilleur des Semences, Sentinelle du Premier Rayon), faune paisible (cerfs, renards, faucons, truites, moutons, hérons qui s'envolent), Caravansérail et intérieur de l'écurie, eaux vives (Canyon de la Cascade cachée et sa chute de 32 m, Marais des Résonances, petit pont de bois, ruisseau du plateau à la rivière) reportées sur la carte, refonte interne (phases 2 à 12). Navigateur : images allégées en mémoire (737 → 517 Mo mesurés), boucles sonores arrêtées hors de portée, garde-fou de définition rétabli sous 2 images par seconde, menu, carte, commerce et réglages qui suivent la rotation du téléphone. Serveur : sauvegardes automatiques (voir plus haut). Paquet serveur : 43.3 Mo.
 
 v0.19.0 (révision 139) : protocole 7 — Vallée publique : trois événements dynamiques (crue des Murmures, convoi du Vieux Chêne, avertisseurs de l'aqueduc), expédition collective au tableau du village (relevés, atelier, mémoire), première Marée (pépinière, miroirs), onglet Vallée dans le journal ; cairns plus hauts sur les bosses et conduite de cuivre plus lisible ; matières Poly Haven (pierre claire, planches usées, bois brut). Paquet serveur : 42.6 Mo.
 
