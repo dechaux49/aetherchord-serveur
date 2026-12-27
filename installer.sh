@@ -382,7 +382,9 @@ $DOMAINE_JEU, $IP_PUBLIQUE {
 	}
 	handle {
 		root * $BASE/depot/web
-		file_server
+		file_server {
+			precompressed br
+		}
 		header Cache-Control "no-cache"
 	}
 }
