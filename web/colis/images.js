@@ -17,16 +17,17 @@
 	if (!PAGE) {
 		let w = null, attente = [];
 		const traiter = function (m) {
-			let sortie = null;
+			let sortie = null, p = 0;
 			try {
-				const e = octets(m.b64), p = w.reserver(e.length);
+				const e = octets(m.b64); p = w.reserver(e.length);
 				if (p) {
 					new Uint8Array(w.memory.buffer).set(e, p);
 					const q = w.compresser(p, e.length, m.niveaux, m.famille, m.genre), n = w.taille();
 					if (q && n) { sortie = new Uint8Array(w.memory.buffer.slice(q, q + n)); }
-					w.liberer(p);
+
 				}
 			} catch (x) { sortie = null; }
+			finally { if (p) { w.liberer(p); } }
 			postMessage({ id: m.id, sortie: sortie }, sortie ? [sortie.buffer] : []);
 		};
 		onmessage = function (ev) { if (w) { traiter(ev.data); } else { attente.push(ev.data); } };
@@ -35,9 +36,11 @@
 			if (w._initialize) { w._initialize(); }
 			attente.forEach(traiter);
 			attente = [];
-		}, function () {
+		}).catch(function () {
+			w = null;
 			onmessage = function (ev) { postMessage({ id: ev.data.id, sortie: null }); };
 			attente.forEach(function (m) { postMessage({ id: m.id, sortie: null }); });
+			attente = [];
 		});
 		return;
 	}
@@ -46,29 +49,49 @@
 	const equipe = [], arrivees = new Map();
 	let suivant = 0, prevenir = null;
 
+	const demandes = new Map();
+	function fermer(panne) {
+		for (const t of equipe) { t.onmessage = t.onerror = t.onmessageerror = null; t.terminate(); }
+		equipe.length = 0;
+		for (const d of demandes.values()) { clearTimeout(d.timer); }
+		demandes.clear();
+		arrivees.clear();
+		prevenir = null;
+		suivant = 0;
+		window.AERION_IMAGES.panne = panne;
+	}
 	function embaucher() {
 		const coeurs = navigator.hardwareConcurrency || 2;
 		for (let i = 0; i < (coeurs >= 6 ? 2 : 1); i++) {
 			const t = new Worker(ici);
-			t.onmessage = function (ev) {
-				arrivees.set(ev.data.id, ev.data.sortie);
-				if (prevenir) { prevenir(ev.data.id); }
-			};
-			t.onerror = function () { window.AERION_IMAGES.panne = true; };
 			equipe.push(t);
+			t.onmessage = function (ev) {
+				const id = ev.data && ev.data.id;
+				const d = demandes.get(id);
+				if (!d || d.worker !== t) { return; }
+				clearTimeout(d.timer);
+				demandes.delete(id);
+				if (ev.data.sortie) { arrivees.set(id, ev.data.sortie); }
+				if (prevenir) { prevenir(id); }
+			};
+			t.onerror = t.onmessageerror = () => { if (equipe.includes(t)) { fermer(true); } };
 		}
 	}
-
 	window.AERION_IMAGES = {
 		panne: false,
-		ecouter: function (f) { prevenir = f; },
-		donner: function (id, b64, niveaux, famille, genre) {
-			if (!equipe.length) {
-				try { embaucher(); } catch (x) { this.panne = true; return; }
-			}
-			equipe[suivant++ % equipe.length].postMessage({ id: id, b64: b64, niveaux: niveaux, famille: famille, genre: genre });
+		ecouter(f) { fermer(false); prevenir = f; },
+		donner(id, b64, niveaux, famille, genre) {
+			if (!prevenir || this.panne || demandes.has(id) || arrivees.has(id)) { return; }
+			try {
+				if (!equipe.length) { embaucher(); }
+				const worker = equipe[suivant++ % equipe.length];
+				const d = { worker };
+				d.timer = setTimeout(() => { if (demandes.get(id) === d) { fermer(true); } }, 60000);
+				demandes.set(id, d);
+				worker.postMessage({ id, b64, niveaux, famille, genre });
+			} catch (_) { fermer(true); }
 		},
-		reussie: function (id) { return !!arrivees.get(id); },
-		prendre: function (id) { const s = arrivees.get(id); arrivees.delete(id); return s; }
+		reussie(id) { return !!arrivees.get(id); },
+		prendre(id) { const s = arrivees.get(id); arrivees.delete(id); return s; }
 	};
 })();
