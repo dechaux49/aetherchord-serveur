@@ -299,7 +299,7 @@
 	}
 	/* Un ouvrier tombé ou muet : on en prend un neuf, et son colis repart devant les autres (trois fois ; ensuite le jeu redemande). */
 	function embaucher(w) {
-		w.t = new Worker(BASE + 'colis.js');
+		w.t = new Worker(ICI);                         // même adresse que la page, version comprise
 		w.absent = false;
 		w.t.onmessage = (m) => recevoir(w, m);
 		w.t.onerror = (e) => remplacer(w, e && e.message || 'travailleur arrêté');
@@ -327,7 +327,15 @@
 	}
 	function poser(nom) {
 		if (!moteur || !paquets[nom] || etats[nom] !== 2) { return; }
-		moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom]);
+		try {
+			moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom]);
+		} catch (e) {
+			/* plus de place en mémoire : ce colis est repris plus tard, et les autres continuent */
+			delete paquets[nom];
+			recus[nom] = 0;
+			etats[nom] = -1;
+			return;
+		}
 		delete paquets[nom];
 		etats[nom] = 3;
 		poses.push(nom);
@@ -335,7 +343,7 @@
 	function recevoir(w, m) {
 		const d = m.data;
 		w.vu = Date.now();
-		recus[d.nom] = d.recu || recus[d.nom] || 0;
+		if (typeof d.recu === 'number') { recus[d.nom] = d.recu; }      // un vrai zéro compte : le téléchargement a recommencé
 		if (d.erreur) { etats[d.nom] = -1; w.nom = ''; finir(d.nom, d.erreur); lancer(); return; }
 		if (!d.paquet) { return; }
 		w.nom = '';
@@ -365,7 +373,7 @@
 			lancer();
 		},
 		attendre(nom) {
-			if (paquets[nom]) { return Promise.resolve(paquets[nom]); }
+			if (paquets[nom] || etats[nom] === 3) { return Promise.resolve(paquets[nom]); }      // 3 : le jeu l'a déjà
 			return new Promise((ok, non) => { (attentes[nom] = attentes[nom] || []).push([ok, non]); if (!(etats[nom] > 0)) { Colis.demander(nom, true); } });
 		},
 		/* Le jeu n'a pas pu ouvrir ce colis : on l'oublie partout et on le reprend au serveur. Renvoie le nombre d'échecs. */
