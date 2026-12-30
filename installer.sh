@@ -12,6 +12,10 @@ BASE=/opt/aetherchord
 
 dire() { echo; echo "=== $* ==="; }
 
+# Rév. 148 — un script posé d'un bloc (fichier provisoire puis renommage). bash lit un script au fur et à mesure : écrire
+# par-dessus aetherchord-maj pendant qu'il s'exécute (c'est lui qui relance cet installateur) lui ferait lire n'importe quoi.
+poser() { chmod 755 "/usr/local/bin/.$1.nouveau"; mv -f "/usr/local/bin/.$1.nouveau" "/usr/local/bin/$1"; }
+
 if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
 
 
@@ -36,6 +40,11 @@ fi
 echo "Godot prêt."
 
 dire "4/6 Données du jeu"
+# Rév. 148 — toujours une copie des données AVANT de toucher au jeu (sauf si aetherchord-maj vient de la faire).
+if [ -z "${AETHERCHORD_COPIE_FAITE:-}" ] && [ -d "$BASE/depot/.git" ] && [ -x /usr/local/bin/aetherchord-sauvegarde ]; then
+  /usr/local/bin/aetherchord-sauvegarde installation || { echo "ARRÊT : les données des joueurs n'ont pas pu être copiées. Rien n'a été changé." >&2; exit 1; }
+  AETHERCHORD_COPIE_FAITE=1
+fi
 if [ -d "$BASE/depot/.git" ]; then
   git -C "$BASE/depot" fetch -q --depth 1 origin main && git -C "$BASE/depot" reset -q --hard origin/main
 else
@@ -58,7 +67,11 @@ User=aetherchord
 Group=aetherchord
 Environment=HOME=/var/lib/aetherchord
 WorkingDirectory=/var/lib/aetherchord
-ExecStart=$BASE/bin/godot --headless --main-pack $BASE/depot/aetherchord.pck -- --server --port=$PORT_JEU --max-players=100 --rapport=1
+# Rév. 148 — Godot meurt sur le coup au signal d'arrêt, sans rien enregistrer : on le lui demande d'abord par un petit fichier.
+ExecStartPre=-/bin/rm -f /var/lib/aetherchord/consigne /var/lib/aetherchord/consigne.vu /var/lib/aetherchord/consigne.pret
+ExecStart=$BASE/bin/godot --headless --main-pack $BASE/depot/aetherchord.pck -- --server --port=$PORT_JEU --max-players=100 --rapport=1 --consigne=/var/lib/aetherchord/consigne
+ExecStop=-/usr/local/bin/aetherchord-arret 0 service
+TimeoutStopSec=90
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes
@@ -73,22 +86,55 @@ MemoryMax=2G
 WantedBy=multi-user.target
 UNIT
 
+# Rév. 148 — arrêt en douceur. Sans argument, ou 0 : enregistrer tout de suite. Avec un nombre de secondes : les joueurs
+# connectés sont prévenus dans le jeu et voient le temps qu'il reste (personne en ligne : on n'attend pas). Rend la main
+# quand tout est enregistré. Un serveur qui ne connaît pas la consigne (version ancienne, bloqué) ne retarde que de 15 s.
+cat > /usr/local/bin/.aetherchord-arret.nouveau <<'ARRET'
+#!/bin/bash
+set -u
+C=/var/lib/aetherchord/consigne
+# Appelé par systemd quand le jeu s'est déjà fermé tout seul : il n'y a plus personne à qui parler.
+if [ "${2:-}" = service ] && [ -z "${MAINPID:-}" ]; then exit 0; fi
+# Fichiers écrits avec les droits du jeu, jamais ceux de l'administrateur (le dossier appartient au jeu).
+if [ "$(id -u)" -eq 0 ]; then exec runuser -u aetherchord -- /usr/local/bin/aetherchord-arret "$@"; fi
+duree=$(printf '%s' "${1:-0}" | tr -cd '0-9' | cut -c1-3)
+duree=$((10#${duree:-0}))
+[ -e "$C.pret" ] && exit 0
+rm -f -- "$C.vu" "$C.en-cours"
+printf '%s' "$duree" > "$C.en-cours" && mv -f -- "$C.en-cours" "$C" || { echo "Consigne impossible à écrire." >&2; exit 0; }
+for _ in $(seq 30); do [ -e "$C.vu" ] && break; sleep 0.5; done
+if [ ! -e "$C.vu" ]; then
+  rm -f -- "$C"
+  echo "Le serveur ne répond pas à la consigne d'arrêt : arrêt ordinaire." >&2
+  exit 0
+fi
+for _ in $(seq $((duree * 2 + 60))); do [ -e "$C.pret" ] && break; sleep 0.5; done
+case "$(cat "$C.pret" 2>/dev/null)" in
+  ok) echo "Parties enregistrées, le serveur peut s'arrêter." ;;
+  *) echo "ATTENTION : dernier enregistrement non confirmé (le précédent a moins d'une minute)." >&2 ;;
+esac
+exit 0
+ARRET
+poser aetherchord-arret
+
 # Rév. 136 — journaux du système plafonnés à 300 Mo (les plus anciens sont effacés tout seuls).
 mkdir -p /etc/systemd/journald.conf.d
 printf '[Journal]\nSystemMaxUse=300M\n' > /etc/systemd/journald.conf.d/aetherchord.conf
 systemctl restart systemd-journald || true
 
 # Rév. 140 — sauvegardes (décision de Quentin, 22/12/2026) : on garde sur le serveur les 3 copies les plus
-# récentes des données des joueurs et les 3 versions précédentes du jeu ; les plus anciennes sont effacées
-# toutes seules. Une copie n'efface jamais les anciennes tant qu'elle n'a pas été vérifiée.
+# récentes des données des joueurs ; les plus anciennes sont effacées toutes seules. Une copie n'efface jamais les
+# anciennes tant qu'elle n'a pas été vérifiée. Rév. 148 : les versions précédentes du jeu restent, jusqu'à 8 Go.
 mkdir -p /var/backups/aetherchord/donnees /var/backups/aetherchord/versions
 chown -R root:root /var/backups/aetherchord
 chmod -R go-rwx /var/backups/aetherchord
 
-cat > /usr/local/bin/aetherchord-sauvegarde <<'SAUVE'
+cat > /usr/local/bin/.aetherchord-sauvegarde.nouveau <<'SAUVE'
 #!/bin/bash
 # Copie vérifiée des données des joueurs. Usage : aetherchord-sauvegarde [motif]
-# Garde les 3 copies valides les plus récentes dans /var/backups/aetherchord/donnees.
+# Garde les 3 copies valides les plus récentes dans /var/backups/aetherchord/donnees, plus une seule « retouche »
+# (petit envoi sans changement de version : ces copies-là ne doivent pas chasser les bonnes).
+# Motif « essai » : la copie est faite et vérifiée, puis effacée. Sert à savoir AVANT de déranger les joueurs si elle passera.
 set -euo pipefail
 SRC=/var/lib/aetherchord
 DEST=/var/backups/aetherchord/donnees
@@ -147,7 +193,7 @@ if mauvais:
     sys.exit("Fichier de données illisible dans la copie : " + ", ".join(mauvais[:5]))
 PY
 fi
-if [ "$verif" = douteuse ]; then
+if [ "$verif" = douteuse ] && [ "$motif" != essai ]; then
   # Un fichier de données est déjà abîmé sur le serveur : cette copie ne compte pas parmi les 3 bonnes et ne
   # chasse aucune d'elles. Elle est gardée à part (une seule, remplacée à chaque fois) pour pouvoir l'examiner.
   # On ne bloque pas la suite : une mise à jour peut justement apporter la réparation.
@@ -157,20 +203,28 @@ if [ "$verif" = douteuse ]; then
   echo "ATTENTION : copie mise à part ($DEST/copie-a-verifier.tar.gz.garde). Les copies vérifiées précédentes sont conservées." >&2
   exit 0
 fi
+if [ "$motif" = essai ]; then
+  echo "Copie d'essai réussie ($fichiers fichiers)."
+  exit 0
+fi
 chmod 600 "$tmp"
 mv "$tmp" "$DEST/$nom"
 trap - EXIT
 echo "Sauvegarde vérifiée : $DEST/$nom ($fichiers fichiers, $(du -h "$DEST/$nom" | cut -f1))."
 # Rotation seulement après une copie vérifiée : on garde les 3 plus récentes, on efface les plus anciennes.
-ls -1t /var/backups/aetherchord/donnees/*.tar.gz 2>/dev/null | tail -n +$((GARDER + 1)) | while IFS= read -r ancien; do
-  case "$ancien" in
-    /var/backups/aetherchord/donnees/*.tar.gz) rm -f -- "${ancien:?}"; echo "Ancienne copie effacée : $ancien" ;;
-  esac
-done
+effacer_apres() {
+  tail -n +$(($1 + 1)) | while IFS= read -r ancien; do
+    case "$ancien" in
+      /var/backups/aetherchord/donnees/*.tar.gz) rm -f -- "${ancien:?}"; echo "Ancienne copie effacée : $ancien" ;;
+    esac
+  done
+}
+{ ls -1t /var/backups/aetherchord/donnees/*.tar.gz 2>/dev/null | grep -v -- '-retouche\.tar\.gz$' || true; } | effacer_apres "$GARDER"
+{ ls -1t /var/backups/aetherchord/donnees/*-retouche.tar.gz 2>/dev/null || true; } | effacer_apres 1
 SAUVE
-chmod 755 /usr/local/bin/aetherchord-sauvegarde
+poser aetherchord-sauvegarde
 
-cat > /usr/local/bin/aetherchord-restaurer <<'RESTAURE'
+cat > /usr/local/bin/.aetherchord-restaurer.nouveau <<'RESTAURE'
 #!/bin/bash
 # Remet en place une copie des données des joueurs. Sans argument : liste les copies disponibles.
 # Usage : aetherchord-restaurer NOM-DE-LA-COPIE.tar.gz
@@ -193,9 +247,9 @@ chown -R aetherchord:aetherchord "$SRC"
 systemctl start aetherchord
 echo "Données remises en place depuis $copie. Serveur relancé."
 RESTAURE
-chmod 755 /usr/local/bin/aetherchord-restaurer
+poser aetherchord-restaurer
 
-cat > /usr/local/bin/aetherchord-version <<'VERSIONS'
+cat > /usr/local/bin/.aetherchord-version.nouveau <<'VERSIONS'
 #!/bin/bash
 # Versions du jeu gardées sur le serveur. Sans argument : liste. Avec un nom : remet cette version en ligne
 # et met la mise à jour automatique en pause (elle reprendrait sinon la version publiée dans les 5 minutes).
@@ -226,85 +280,113 @@ chmod -R a+rX "$D"
 systemctl restart aetherchord
 echo "Version $(cat "$D/VERSION" 2>/dev/null) remise en ligne. Mises à jour automatiques en pause."
 VERSIONS
-chmod 755 /usr/local/bin/aetherchord-version
+poser aetherchord-version
 
-cat > /usr/local/bin/aetherchord-maj <<'MAJ'
+cat > /usr/local/bin/.aetherchord-maj.nouveau <<'MAJ'
 #!/bin/bash
 # Mise à jour automatique : récupère la dernière version publiée et redémarre le jeu si elle a changé.
+# Rév. 148 (décisions de Quentin, 28 et 30/12/2026) :
+#  - les joueurs connectés sont prévenus 5 minutes avant, et leurs parties sont enregistrées avant l'arrêt ;
+#  - jamais de mise à jour sans une copie vérifiée des données, même après plusieurs essais ;
+#  - les anciennes versions restent ; à partir de 8 Go, les plus vieilles s'effacent jusqu'à libérer 2 Go.
 set -euo pipefail
 D=/opt/aetherchord/depot
 V=/var/backups/aetherchord/versions
+PAUSE=/var/backups/aetherchord/.maj-en-pause
+PREAVIS=300
+LIMITE_KO=$((8 * 1024 * 1024))
+LIBERER_KO=$((2 * 1024 * 1024))
+RESERVE_KO=1048576          # toujours 1 Go libre pour les données des joueurs
+
+taille_versions() { du -sk "$V" 2>/dev/null | awk '{print $1+0}'; }
+libre_ko() { df -Pk "$V" | awk 'NR==2 {print $4}'; }
+# Efface la plus vieille version gardée. Jamais la dernière mise de côté : c'est elle qui permet de revenir en arrière.
+effacer_la_plus_vieille() {
+  local noms vieux
+  noms=$(ls -1t "$V" | grep -E '^v[0-9A-Za-z]' || true)
+  [ "$(printf '%s\n' "$noms" | grep -c .)" -gt 1 ] || return 1
+  vieux=$(printf '%s\n' "$noms" | tail -n 1)
+  [ -d "/var/backups/aetherchord/versions/${vieux:?}" ] || return 1
+  rm -rf -- "/var/backups/aetherchord/versions/${vieux:?}"
+  echo "Ancienne version effacée : $vieux"
+}
+
+mettre_de_cote() {
+  local numero=$1 avant=$2 ancienne besoin depot_tmp but
+  mkdir -p "$V"
+  # Restes d'une copie interrompue (dossiers provisoires de ce script uniquement).
+  rm -rf -- /var/backups/aetherchord/versions/.en-cours.*
+  if [ ! -f "$D/aetherchord.pck" ] || [ ! -d "$D/web" ]; then return 0; fi
+  ancienne="v${numero:-inconnue}-$(printf '%s' "$avant" | cut -c1-8)"
+  if [ -e "$V/$ancienne" ]; then return 0; fi        # déjà gardée lors d'un essai précédent
+  besoin=$(du -sk "$D/aetherchord.pck" "$D/web" 2>/dev/null | awk '{s+=$1} END {print s+0}')
+  # Disque trop plein : un disque plein empêcherait la copie des données, donc toute mise à jour. On fait de la place.
+  while [ "$(libre_ko)" -le $((besoin + RESERVE_KO)) ]; do effacer_la_plus_vieille || break; done
+  if [ "$(libre_ko)" -le $((besoin + RESERVE_KO)) ]; then
+    echo "Attention : pas assez de place pour garder la version $ancienne." >&2
+    return 0
+  fi
+  depot_tmp=$(mktemp -d /var/backups/aetherchord/versions/.en-cours.XXXXXX)
+  if cp -a "$D/aetherchord.pck" "$D/web" "$depot_tmp/" && cp "$D/VERSION" "$D/installer.sh" "$depot_tmp/" 2>/dev/null; then
+    mv -T "$depot_tmp" "$V/$ancienne"
+    touch "$V/$ancienne"
+    echo "Version mise de côté : $ancienne"
+  else
+    rm -rf -- "${depot_tmp:?}"
+    echo "Attention : la version $ancienne n'a pas pu être mise de côté." >&2
+  fi
+  if [ "$(taille_versions)" -ge "$LIMITE_KO" ]; then
+    but=$(($(taille_versions) - LIBERER_KO))
+    while [ "$(taille_versions)" -gt "$but" ]; do effacer_la_plus_vieille || break; done
+  fi
+}
+
+propre() { tr -cd '0-9A-Za-z._-' | cut -c1-24; }
+
 avant=$(git -C "$D" rev-parse HEAD)
 git -C "$D" fetch -q --depth 1 origin main
 apres=$(git -C "$D" rev-parse origin/main)
 if [ "$avant" != "$apres" ]; then
-  # Rév. 140 — une NOUVELLE VERSION commence quand le numéro publié (fichier VERSION) change. Une version se publie
-  # en plusieurs petits envois : seul le premier, celui qui change VERSION, déclenche la copie des données et la
-  # mise de côté de la version qui s'en va (encore entière à ce moment-là). Les envois suivants ne font que se poser :
-  # ni copies en rafale qui chasseraient les bonnes, ni « version gardée » à moitié mise à jour.
-  numero=$(cat "$D/VERSION" 2>/dev/null || true)
-  numero=$(printf '%s' "$numero" | tr -cd '0-9A-Za-z._-' | cut -c1-24)
-  nouveau=$(git -C "$D" show origin/main:VERSION 2>/dev/null || true)
-  nouveau=$(printf '%s' "$nouveau" | tr -cd '0-9A-Za-z._-' | cut -c1-24)
-  if [ "$numero" != "$nouveau" ]; then
-    # D'abord une copie vérifiée des données des joueurs. Sans elle, on ne touche à rien (l'ancienne version reste
-    # en ligne, entière ; nouvel essai dans 5 minutes)… mais pas indéfiniment : si la copie échoue encore au
-    # 12e essai (une heure), la mise à jour passe quand même — elle peut justement apporter la réparation, et un
-    # serveur qui ne se met plus à jour ne se répare pas tout seul. Les copies précédentes restent en place.
-    if /usr/local/bin/aetherchord-sauvegarde avant-maj; then
-      rm -f -- /var/backups/aetherchord/.reports-maj
-    else
-      reports=$(cat /var/backups/aetherchord/.reports-maj 2>/dev/null || true)
-      reports=$(printf '%s' "$reports" | tr -cd '0-9' | cut -c1-4)
-      reports=$((10#${reports:-0} + 1))
-      if [ "$reports" -lt 12 ]; then
-        mkdir -p /var/backups/aetherchord
-        printf '%s\n' "$reports" > /var/backups/aetherchord/.reports-maj
-        echo "MISE À JOUR REPORTÉE ($reports/12) : la copie des données a échoué." >&2
-        exit 1
-      fi
-      rm -f -- /var/backups/aetherchord/.reports-maj
-      echo "MISE À JOUR SANS NOUVELLE COPIE DES DONNÉES : la copie échoue depuis une heure. Les copies précédentes sont conservées." >&2
-    fi
-    # Puis la version qui s'en va est mise de côté (3 gardées). Faute de place, on ne bloque pas la mise à jour.
-    mkdir -p "$V"
-    # Restes d'une copie interrompue (dossiers provisoires de ce script uniquement).
-    rm -rf -- /var/backups/aetherchord/versions/.en-cours.*
-    ancienne="v${numero:-inconnue}-$(printf '%s' "$avant" | cut -c1-8)"
-    libre=$(df -Pk "$V" | awk 'NR==2 {print $4}')
-    besoin=$(du -sk "$D/aetherchord.pck" "$D/web" 2>/dev/null | awk '{s+=$1} END {print s+0}')
-    if [ -f "$D/aetherchord.pck" ] && [ -d "$D/web" ] && [ "$libre" -gt $((besoin + 1048576)) ]; then
-      depot_tmp=$(mktemp -d /var/backups/aetherchord/versions/.en-cours.XXXXXX)
-      if cp -a "$D/aetherchord.pck" "$D/web" "$depot_tmp/" && cp "$D/VERSION" "$D/installer.sh" "$depot_tmp/" 2>/dev/null; then
-        if [ -e "$V/$ancienne" ]; then ancienne="$ancienne-$(date -u +%H%M%S)"; fi
-        mv -T "$depot_tmp" "$V/$ancienne"
-        touch "$V/$ancienne"
-        echo "Version mise de côté : $ancienne"
-        # On garde les 3 versions les plus récentes ; chaque nom effacé est contrôlé (dossier direct, jamais vide).
-        ls -1t "$V" | tail -n +4 | while IFS= read -r vieux; do
-          case "$vieux" in
-            v[0-9A-Za-z]*)
-              if [ -d "/var/backups/aetherchord/versions/${vieux:?}" ]; then
-                rm -rf -- "/var/backups/aetherchord/versions/${vieux:?}"
-                echo "Ancienne version effacée : $vieux"
-              fi ;;
-          esac
-        done || true
-      else
-        rm -rf -- "${depot_tmp:?}"
-        echo "Attention : la version $ancienne n'a pas pu être mise de côté." >&2
-      fi
-    else
-      echo "Attention : pas assez de place pour garder la version $ancienne (mise à jour faite quand même)." >&2
-    fi
+  # Une copie a échoué alors que les joueurs avaient déjà été prévenus : on ne les dérange pas de nouveau avant une heure.
+  if [ -n "$(find "$PAUSE" -mmin -60 2>/dev/null)" ]; then
+    echo "MISE À JOUR EN PAUSE : la dernière copie des données a échoué il y a moins d'une heure." >&2
+    exit 1
   fi
+  numero=$(cat "$D/VERSION" 2>/dev/null | propre || true)
+  nouveau=$(git -C "$D" show origin/main:VERSION 2>/dev/null | propre || true)
+  motif=avant-maj
+  [ "$numero" != "$nouveau" ] || motif=retouche
+  # 1. La copie des données passera-t-elle ? Sinon rien ne bouge, personne n'est dérangé, nouvel essai dans 5 minutes.
+  if ! /usr/local/bin/aetherchord-sauvegarde essai; then
+    echo "MISE À JOUR REPORTÉE : la copie des données a échoué. Le jeu reste en ligne dans sa version actuelle." >&2
+    exit 1
+  fi
+  # 2. La version qui s'en va est mise de côté (seulement quand le numéro change : une version se publie parfois en
+  #    plusieurs petits envois, et seul le premier trouve encore l'ancienne entière).
+  if [ "$motif" = avant-maj ]; then mettre_de_cote "$numero" "$avant" || true; fi
+  # 3. Les joueurs sont prévenus, les parties enregistrées, le jeu s'arrête.
+  if systemctl is-active -q aetherchord; then
+    echo "Mise à jour ${numero:-?} -> ${nouveau:-?} : les joueurs sont prévenus."
+    /usr/local/bin/aetherchord-arret "$PREAVIS"
+  fi
+  systemctl stop aetherchord || true
+  # 4. La vraie copie, avec les toutes dernières actions. Sans elle, l'ancienne version repart telle quelle.
+  if ! /usr/local/bin/aetherchord-sauvegarde "$motif"; then
+    date -u > "$PAUSE" || true
+    systemctl start aetherchord
+    echo "MISE À JOUR ANNULÉE : la copie des données a échoué après l'arrêt. L'ancienne version est relancée." >&2
+    exit 1
+  fi
+  rm -f -- /var/backups/aetherchord/.maj-en-pause /var/backups/aetherchord/.reports-maj
+  # 5. La nouvelle version est posée, puis le jeu repart. Quoi qu'il arrive ensuite, il ne reste pas arrêté.
+  trap 'systemctl start aetherchord || true' EXIT
   installateur_change=$(git -C "$D" diff --name-only "$avant" "$apres" -- installer.sh)
   git -C "$D" reset -q --hard origin/main
   chmod -R a+rX "$D"
   if [ -n "$installateur_change" ]; then
-    bash "$D/installer.sh"
+    AETHERCHORD_COPIE_FAITE=1 bash "$D/installer.sh"
   else
-    systemctl restart aetherchord
+    systemctl start aetherchord
   fi
   echo "Mise à jour : $(cat "$D/VERSION" 2>/dev/null)"
   # Rév. 136 — place disque : on ne garde que la version en ligne (les anciennes s'accumulaient, ~200 Mo chacune).
@@ -313,7 +395,7 @@ if [ "$avant" != "$apres" ]; then
   apt-get clean || true
 fi
 MAJ
-chmod 755 /usr/local/bin/aetherchord-maj
+poser aetherchord-maj
 
 cat > /etc/systemd/system/aetherchord-maj.service <<UNIT
 [Unit]
@@ -353,8 +435,11 @@ UNIT
 
 systemctl daemon-reload
 # Avant de relancer le jeu avec une nouvelle version : une copie des données, si le serveur en a déjà.
-/usr/local/bin/aetherchord-sauvegarde installation || echo "Attention : la copie des données avant relance a échoué (voir ci-dessus)."
-systemctl enable -q --now aetherchord.service aetherchord-maj.timer aetherchord-sauvegarde.timer
+if [ -z "${AETHERCHORD_COPIE_FAITE:-}" ]; then
+  /usr/local/bin/aetherchord-sauvegarde installation || { echo "ARRÊT : les données des joueurs n'ont pas pu être copiées. Le jeu n'est pas relancé." >&2; exit 1; }
+fi
+systemctl enable -q aetherchord.service
+systemctl enable -q --now aetherchord-maj.timer aetherchord-sauvegarde.timer
 systemctl restart aetherchord.service
 
 dire "Page du jeu sécurisée (Caddy, certificat gratuit Let's Encrypt)"
