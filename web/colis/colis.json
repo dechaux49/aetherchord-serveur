@@ -6,22 +6,22 @@
 "t": 3002999
 },
 "avant": {
-"b": 11748016,
-"e": "3d6661f63135a854",
-"f": "avant-f1cc705f02d9.aec",
-"t": 5528174
+"b": 12072848,
+"e": "7a3f72afb0518c0e",
+"f": "avant-21e31268df4b.aec",
+"t": 5748549
 },
 "base": {
-"b": 17354224,
-"e": "5d460ae73b20b6ce",
-"f": "base-6860f37379f8.aec",
-"t": 13401730
+"b": 18302120,
+"e": "6289148de24b5131",
+"f": "base-6f4fff771a66.aec",
+"t": 13956377
 },
 "carnet": {
-"b": 3607252,
-"e": "ec6cdad99bbdff17",
-"f": "carnet-0dbe4e5142e1.aec",
-"t": 3586224
+"b": 3667084,
+"e": "677bb97af5d72395",
+"f": "carnet-a18988ea62aa.aec",
+"t": 3645766
 },
 "cartes": {
 "b": 2210444,
@@ -307,39 +307,57 @@
 },
 "gens": {
 "b": 8018584,
-"e": "f93daec45bdf64ca",
-"f": "gens-3a07a709e663.aec",
-"t": 2091093
+"e": "8a626d71d3fea2bf",
+"f": "gens-c608d4f240f8.aec",
+"t": 2091482
 },
 "grand_decor": {
-"b": 17198564,
-"e": "27f289ee6624d9b6",
-"f": "grand_decor-d61ccb745059.aec",
-"t": 16003284
+"b": 17195268,
+"e": "e6ba681eb6249178",
+"f": "grand_decor-e09b9f0ea7f5.aec",
+"t": 15997791
+},
+"grand_em_objets": {
+"b": 3299124,
+"e": "5e2291e22b441684",
+"f": "grand_em_objets-d8be36ba4225.aec",
+"t": 3298348
+},
+"grand_em_relief": {
+"b": 9643112,
+"e": "0c7b96cf9a94113d",
+"f": "grand_em_relief-d6287b1e8131.aec",
+"t": 9641886
+},
+"grand_em_sol": {
+"b": 6367088,
+"e": "5e42349eeb544e03",
+"f": "grand_em_sol-12610a5ff2ff.aec",
+"t": 6366159
 },
 "grand_sol": {
-"b": 12581496,
-"e": "454b07bcfabddcc4",
-"f": "grand_sol-d5dd8953114f.aec",
-"t": 12576437
+"b": 12467588,
+"e": "1c666b4822a36229",
+"f": "grand_sol-906eb6e2a06a.aec",
+"t": 12462594
 },
 "grand_vie": {
-"b": 11476232,
-"e": "c473972a0c72ae5b",
-"f": "grand_vie-e6de678efb95.aec",
-"t": 11464465
+"b": 12521480,
+"e": "8bcbad3de06323a6",
+"f": "grand_vie-fbf377d90e81.aec",
+"t": 12509589
 },
 "jeu": {
-"b": 51051136,
-"e": "429e5bb7361ed45b",
-"f": "jeu-de0d8f9a34d5.aec",
-"t": 28434891
+"b": 51703340,
+"e": "7dcc05705edb5c9b",
+"f": "jeu-4cdce1ae236f.aec",
+"t": 28618927
 },
 "jingles": {
-"b": 1798988,
-"e": "a2afbbbc83faea48",
-"f": "jingles-686e9f2093b7.aec",
-"t": 1678606
+"b": 1853164,
+"e": "3ccc099b9186d5af",
+"f": "jingles-0d668cb73d1c.aec",
+"t": 1729955
 },
 "leger_gardienne_f1": {
 "b": 1102360,
@@ -522,28 +540,34 @@
 "t": 448565
 },
 "lointain": {
-"b": 33307872,
-"e": "93acd78a7693e233",
-"f": "lointain-414f29523881.aec",
-"t": 19893187
+"b": 31123936,
+"e": "c273db810ecd0735",
+"f": "lointain-e5b149114165.aec",
+"t": 19170568
 },
 "monde": {
-"b": 29294896,
-"e": "a88984ea2b3c7e61",
-"f": "monde-72fe7cd8af0b.aec",
-"t": 16741307
+"b": 29262928,
+"e": "98cde278a7242cf7",
+"f": "monde-90dae54cd595.aec",
+"t": 16710379
 },
 "montures": {
-"b": 11670380,
-"e": "9852c6995f966a4e",
-"f": "montures-39b220d1d7cb.aec",
-"t": 2183816
+"b": 16344792,
+"e": "c20036e627dafb66",
+"f": "montures-6232924e5a90.aec",
+"t": 2840674
 },
 "mus_boss": {
 "b": 1287448,
 "e": "b843e2252600c750",
 "f": "mus_boss-0d632b5444bf.aec",
 "t": 1251348
+},
+"mus_cite_racines": {
+"b": 704052,
+"e": "aa8e196036a99c1e",
+"f": "mus_cite_racines-a0503f411abf.aec",
+"t": 691776
 },
 "mus_combat": {
 "b": 395888,
@@ -562,6 +586,18 @@
 "e": "2cbf5bf767f7687d",
 "f": "mus_elite-2a439383725d.aec",
 "t": 445465
+},
+"mus_emeraude": {
+"b": 962160,
+"e": "a93428389a9354aa",
+"f": "mus_emeraude-f6392db60c9d.aec",
+"t": 944326
+},
+"mus_emeraude_nuit": {
+"b": 729876,
+"e": "297c3b09766f1be2",
+"f": "mus_emeraude_nuit-83841778ed17.aec",
+"t": 713476
 },
 "mus_foret": {
 "b": 636844,
@@ -619,32 +655,38 @@
 },
 "pnj": {
 "b": 29834964,
-"e": "1e21b32975c1655f",
-"f": "pnj-fa10d0b7b5cb.aec",
-"t": 9081030
+"e": "04d032943fb90320",
+"f": "pnj-741423634d57.aec",
+"t": 9082398
 },
 "region2": {
-"b": 52806120,
-"e": "b8a356f7a1507abf",
-"f": "region2-56ec8b9c3488.aec",
-"t": 39164827
+"b": 65696252,
+"e": "543120a0d7fbcd84",
+"f": "region2-42ee1db186fd.aec",
+"t": 20942316
 },
 "region2_bati": {
-"b": 93984708,
-"e": "a3e449ac2eb6430e",
-"f": "region2_bati-a5d3a1d7dc6a.aec",
-"t": 13288429
+"b": 94660412,
+"e": "a083765da218432f",
+"f": "region2_bati-e2ed51c06083.aec",
+"t": 13427667
+},
+"region2_boss": {
+"b": 13260484,
+"e": "85524e3f7c412efb",
+"f": "region2_boss-413ea2f6a64b.aec",
+"t": 4385308
 },
 "region2_vie": {
-"b": 23298752,
-"e": "f86e1eac47748e7d",
-"f": "region2_vie-bf1a14a8be14.aec",
-"t": 9197095
+"b": 22201332,
+"e": "3a0b2cb382c50685",
+"f": "region2_vie-e629c3a490e8.aec",
+"t": 9836428
 },
 "voix": {
-"b": 9154780,
-"e": "ba2d153ad36f06d5",
-"f": "voix-17c7df614f6c.aec",
-"t": 6096878
+"b": 9179676,
+"e": "b3a93db0d0d3d982",
+"f": "voix-0bf0d7a286b9.aec",
+"t": 6125836
 }
 }

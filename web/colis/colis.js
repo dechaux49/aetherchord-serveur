@@ -182,18 +182,49 @@
 			const fin = new Promise((_ok, non) => { m = setTimeout(() => { if (coupe) { coupe.abort(); } non(new Error('réseau muet')); }, SILENCE); });
 			return Promise.race([promesse, fin]).finally(() => clearTimeout(m));
 		}
-		async function garder(coffre, url, octets) {
+		/* Les colis gardés sur l'appareil ne dépassent jamais ce poids : tout ce que demande un héros dans les deux régions y tient,
+		 * les autres Légendes et les régions délaissées laissent leur place. Un appareil qui offre peu en garde encore moins. */
+		const PLAFOND = 240e6;
+		const PART = 0.6;
+		async function limite() {
+			try { const q = (await self.navigator.storage.estimate()).quota; return q > 0 ? Math.min(PLAFOND, q * PART) : PLAFOND; } catch (e) { return PLAFOND; }
+		}
+		/* Ramène la réserve sous « poids ». Part d'abord ce que le jeu ne connaît plus, puis ce qui n'a pas servi depuis le plus de
+		 * parties, et à égalité ce qui a servi dans le moins de parties : la base du jeu, de toutes les parties, s'en va la dernière. */
+		async function alleger(coffre, carnet, poids, garde) {
+			const l = [];
+			let total = 0;
+			for (const q of await coffre.keys()) {
+				const x = carnet[q.url.split('/').pop()] || [0, -1, 0];
+				total += x[0];
+				l.push([q, x]);
+			}
+			l.sort((a, b) => a[1][1] - b[1][1] || a[1][2] - b[1][2]);
+			for (const [q, x] of l) {
+				if (total <= poids) { break; }
+				if (q.url === garde) { continue; }
+				await coffre.delete(q);
+				total -= x[0];
+			}
+			return total;
+		}
+		async function garder(coffre, url, octets, carnet) {
 			const mettre = () => coffre.put(url, new Response(new Blob([octets]), { headers: { 'Content-Type': 'application/octet-stream' } }));
-			try { await mettre(); } catch (e) {
-				/* Appareil plein : les plus anciens colis gardés laissent la place (ils se retéléchargent au besoin), une seule fois. */
+			const place = await limite();
+			if (octets.length > place) { return; }              // il n'y tiendra jamais : inutile de vider la réserve pour lui
+			try {
+				await mettre();
+				await alleger(coffre, carnet, place, url);
+			} catch (e) {
+				/* Appareil plein : un quart de la réserve laisse la place (cela se retélécharge au besoin), une seule fois. */
 				try {
-					const q = await coffre.keys();
-					for (const vieux of q.slice(0, Math.max(3, q.length >> 2))) { await coffre.delete(vieux); }
+					const tout = await alleger(coffre, carnet, Infinity, '');
+					await alleger(coffre, carnet, Math.min(tout * 0.75, tout - octets.length), '');
 					await mettre();
 				} catch (e2) { /* rien ne se garde : le jeu marche quand même */ }
 			}
 		}
-		async function lire(url, avance) {
+		async function lire(url, avance, carnet) {
 			let coffre = null;
 			try { coffre = await caches.open(CACHE); } catch (e) { coffre = null; }
 			const garde = coffre ? await coffre.match(url).catch(() => null) : null;
@@ -205,7 +236,7 @@
 					avance(b.length);
 					o.donner(b);
 					return o.finir();
-				} catch (e) { await coffre.delete(url).catch(() => null); return lire(url, avance); }
+				} catch (e) { await coffre.delete(url).catch(() => null); return lire(url, avance, carnet); }
 			}
 			const coupe = typeof AbortController !== 'undefined' ? new AbortController() : null;
 			const r = await patienter(fetch(url, coupe ? { signal: coupe.signal } : undefined), coupe);
@@ -233,11 +264,11 @@
 			for (const m of morceaux) { tout.set(m, total); total += m.length; }
 			await verifier(url, tout);
 			const s = o.finir();
-			if (coffre) { garder(coffre, url, tout); }
+			if (coffre) { garder(coffre, url, tout, carnet || {}); }
 			return s;
 		}
 		self.onmessage = async (m) => {
-			const { url, nom, menage, oublier } = m.data;
+			const { url, nom, menage, oublier, carnet } = m.data;
 			if (oublier) {
 				/* Le jeu n'a pas pu ouvrir ce colis : on ne le ressort pas du coffre. */
 				try { await (await caches.open(CACHE)).delete(oublier); } catch (e) { /* pas de coffre */ }
@@ -247,6 +278,7 @@
 				try {
 					const c = await caches.open(CACHE);
 					for (const q of await c.keys()) { if (!menage.includes(q.url.split('/').pop())) { await c.delete(q); } }
+					await alleger(c, carnet || {}, await limite(), '');      // une réserve d'avant le plafond, ou un appareil qui offre moins qu'hier
 				} catch (e) { /* pas de coffre : rien à ranger */ }
 				return;
 			}
@@ -258,7 +290,7 @@
 						recu += n;
 						const t = Date.now();
 						if (t - dit > 100) { dit = t; self.postMessage({ nom, recu }); }
-					});
+					}, carnet);
 					self.postMessage({ nom, recu, paquet: s.buffer }, [s.buffer]);
 					return;
 				} catch (e) {
@@ -294,8 +326,30 @@
 			w.vu = Date.now();
 			etats[nom] = 1;
 			const url = BASE + manifeste[nom].f;
-			w.t.postMessage(rates[nom] ? { nom, url, oublier: url } : { nom, url });
+			servir(nom);
+			w.t.postMessage(rates[nom] ? { nom, url, carnet: carnet(), oublier: url } : { nom, url, carnet: carnet() });
 		}
+	}
+	/* Carnet d'usage : à quelle partie chaque colis a servi pour la dernière fois, et dans combien de parties. L'ouvrier en a besoin
+	 * pour savoir quoi laisser partir quand la réserve de l'appareil est pleine. Sans mémoire du navigateur, il ne vaut que pour cette partie. */
+	const CARNET = 'aerion-colis-carnet';
+	let usage = { p: 0, u: {} };
+	function ouvrir_carnet() {
+		try { const c = JSON.parse(localStorage.getItem(CARNET)); if (c && c.p >= 0 && c.u) { usage = c; } } catch (e) { /* illisible : on repart à neuf */ }
+		usage.p++;
+		for (const nom of Object.keys(usage.u)) { if (!manifeste[nom]) { delete usage.u[nom]; } }
+	}
+	function servir(nom) {
+		const x = usage.u[nom] || (usage.u[nom] = [0, 0]);
+		if (x[0] === usage.p) { return; }
+		x[0] = usage.p;
+		x[1]++;
+		try { localStorage.setItem(CARNET, JSON.stringify(usage)); } catch (e) { /* pas de mémoire */ }
+	}
+	function carnet() {
+		const c = {};
+		for (const nom of Object.keys(manifeste)) { const x = usage.u[nom] || [0, 0]; c[manifeste[nom].f] = [manifeste[nom].t, x[0], x[1]]; }
+		return c;
 	}
 	/* Un ouvrier tombé ou muet : on en prend un neuf, et son colis repart devant les autres (trois fois ; ensuite le jeu redemande). */
 	function embaucher(w) {
@@ -356,6 +410,7 @@
 	const Colis = {
 		commencer(liste) {
 			manifeste = liste;
+			ouvrir_carnet();
 			for (let i = 0; i < DEUX; i++) {
 				const w = { nom: '', t: null, vu: 0 };
 				embaucher(w);
@@ -386,11 +441,13 @@
 			etats[nom] = -1;
 			return rates[nom];
 		},
+		/* Le jeu a quitté la région de ce colis : il l'a effacé de sa mémoire, et le redemandera un jour (gardé sur l'appareil). */
+		rendre(nom) { if (etats[nom] === 3) { etats[nom] = 0; recus[nom] = 0; } },
 		donner(nom) { const p = paquets[nom]; delete paquets[nom]; etats[nom] = 3; return p; },
 		brancher(m) {
 			moteur = m;
 			for (const nom of Object.keys(paquets)) { poser(nom); }
-			setTimeout(() => (ouvriers.find((w) => !w.absent) || ouvriers[0]).t.postMessage({ menage: Object.values(manifeste).map((x) => x.f) }), 20000);
+			setTimeout(() => (ouvriers.find((w) => !w.absent) || ouvriers[0]).t.postMessage({ menage: Object.values(manifeste).map((x) => x.f), carnet: carnet() }), 20000);
 		},
 		etat(nom) { return manifeste[nom] ? etats[nom] || 0 : -2; },
 		recu(nom) { return Math.min(recus[nom] || 0, manifeste[nom] ? manifeste[nom].t : 0); },
