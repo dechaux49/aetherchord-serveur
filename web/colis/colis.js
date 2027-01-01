@@ -381,8 +381,10 @@
 	}
 	function poser(nom) {
 		if (!moteur || !paquets[nom] || etats[nom] !== 2) { return; }
+		const debut = performance.now();
 		try {
 			moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom]);
+			if (window.AERION_AJOUTER) { window.AERION_AJOUTER('colis ' + nom, debut); }
 		} catch (e) {
 			/* plus de place en mémoire : ce colis est repris plus tard, et les autres continuent */
 			delete paquets[nom];

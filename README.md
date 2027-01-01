@@ -32,6 +32,8 @@ v0.28.0 : protocole 18 — la Forêt d'Émeraude entière : ses villages, ses qu
 
 v0.28.1 : protocole 18 — La retouche demandée par Quentin : les moutons ont leur vraie taille et ne restent plus coincés, les murs et la ruine sont finis, les escaliers se montent dans toutes les maisons du village et des hameaux, la caméra ne dessine plus la vallée à travers les murs des pièces, les hameaux sont meublés, 683 répliques d'Émeraude ont leur voix et leurs lèvres, les capes longues ne traversent plus le manteau, les lucioles restent dehors.
 
+v0.29.0 : protocole 18 — les Marches de Fer : la région 3, sa ville Ferroc, les missions 16 et 17, treize quêtes, ses bêtes et ses boss ; six secrets d'Émeraude ; objets qui manquaient ; premiers pas plus doux
+
 v0.27.0 (révision 147) : protocole 17 — maisons du bourg habitées (15 intérieurs, 4 boutiques), les bêtes ne suivent plus personne dans le village, objets entiers sur téléphone, intérieurs dessinés seulement de près, Émeraude chargée en trois morceaux, orage de jour lisible, rues dégagées, arène à trois plus courte, compte abîmé isolé sans arrêter le jeu. `web/colis/` garde aussi les morceaux de la v0.26.0 : un joueur entré avant la mise à jour finit de charger les siens. Ils seront retirés à la version suivante.
 
 v0.26.0 (révision 146) : protocole 17 — **version de correction** : premiers passages et chargement d'Émeraude sans gros arrêts, 60 défauts sur 77 corrigés (caméra, gestes des héros, pattes des bêtes, sauvegardes, étals, sols, linges, noms, repère d'objectif, récompenses), maisons de pêcheurs ouvertes, avis de recherche de la semaine et mission de l'alarme réparés.
