@@ -1,0 +1,71 @@
+name: AERION - recette WebGL 2 publique (rendu logiciel)
+on:
+  push:
+    branches: [recette-webgl-r34]
+    paths: [.github/workflows/recette-webgl-r34.yml]
+permissions: {}
+jobs:
+  recette:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Tester ancien installateur, navigateur et rendu initial (solo sans compte)
+        shell: bash
+        run: |
+          set -e
+          google-chrome --version
+          chromedriver --version
+          chromedriver --port=9515 >/tmp/aerion-driver.log 2>&1 &
+          DRIVER=$!
+          trap 'kill "$DRIVER" 2>/dev/null || true' EXIT
+          python3 -u - <<'PY'
+          import base64, hashlib, json, os, shutil, subprocess, time, urllib.request
+          SITE="https://jeu.castawayminer.com/"
+          DRIVER="http://127.0.0.1:9515"
+          for name in ("appli/AERION.apk","appli/AERION-Windows.zip"):
+              try:
+                  req=urllib.request.Request(SITE+name,method="HEAD",headers={"Cache-Control":"no-cache","Accept-Encoding":"identity"})
+                  with urllib.request.urlopen(req,timeout=12) as r:
+                      print("INSTALLATEUR HISTORIQUE", name, r.status, r.headers.get("Content-Length"),flush=True)
+              except Exception as e:
+                  print("INSTALLATEUR HISTORIQUE",name,type(e).__name__,flush=True)
+          def req(path,payload=None,method=None):
+              data=None if payload is None else json.dumps(payload).encode()
+              with urllib.request.urlopen(urllib.request.Request(DRIVER+path,data=data,method=method,headers={"Content-Type":"application/json"}),timeout=30) as r:
+                  return json.load(r)["value"]
+          for i in range(20):
+              try: req("/status"); break
+              except Exception: time.sleep(.5)
+          s=req("/session",{"capabilities":{"alwaysMatch":{"browserName":"chrome","goog:chromeOptions":{"args":["--headless=new","--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader","--window-size=1280,720"]},"goog:loggingPrefs":{"browser":"ALL"},"pageLoadStrategy":"eager"}}})["sessionId"]
+          root="/session/"+s
+          try:
+              req(root+"/url",{"url":SITE+"?solo"})
+              check="return {status:!!document.getElementById('status'),error:document.getElementById('status-notice')?.innerText||'',width:document.getElementById('canvas')?.width,height:document.getElementById('canvas')?.height,progress:document.querySelector('progress')?.value||0,isolated:crossOriginIsolated,webgl2:!!window.WebGL2RenderingContext}"
+              for n in range(1,36):
+                  state=req(root+"/execute/sync",{"script":check,"args":[]})
+                  print("ETAT RENDU",n,json.dumps(state,ensure_ascii=False),flush=True)
+                  if state["error"]: raise RuntimeError(state["error"])
+                  if not state["status"] and state["width"] and state["height"]: break
+                  time.sleep(4)
+              else: raise RuntimeError("Démarrage non terminé après attente bornée")
+              time.sleep(5)
+              picture=base64.b64decode(req(root+"/screenshot"))
+              assert picture.startswith(b"\x89PNG"),"capture invalide"
+              print("CAPTURE ECRAN",len(picture),"octets SHA256",hashlib.sha256(picture).hexdigest(),flush=True)
+              open("/tmp/aerion-rendu.png","wb").write(picture)
+              identify=shutil.which("identify")
+              if identify:
+                  colors=int(subprocess.check_output([identify,"-format","%k","/tmp/aerion-rendu.png"],text=True))
+                  print("COULEURS DISTINCTES",colors,flush=True)
+                  assert colors>32,"Ecran uniforme ou presque uniforme"
+              else:
+                  assert len(picture)>20000,"Capture trop petite : rendu non attesté"
+              logs=req(root+"/log",{"type":"browser"})
+              for item in logs:
+                  message=item.get("message","")
+                  if any(word in message.lower() for word in ("godot engine","opengl api","webgl","error","runtimeerror","abort")):
+                      print("CONSOLE",item.get("level"),message[:650],flush=True)
+              print("BILAN : écran initial Godot rendu avec Chrome WebGL2 logiciel, sans création de compte; parcours et mobile non testés.",flush=True)
+          finally:
+              req(root,method="DELETE")
+          PY
