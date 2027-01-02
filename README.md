@@ -36,6 +36,8 @@ v0.29.0 : protocole 18 — les Marches de Fer : la région 3, sa ville Ferroc, l
 
 v0.29.1 : protocole 18 — Le passage du Col ne fige plus le jeu ; les bottes, coiffes et gants invisibles sont revenus ; les pièces des Marches se voient sur le héros ; l'arche de Ferroc mène quelque part ; musique des combats des Marches
 
+v0.30.0 — Marches de Fer et Aube-Rive : mise à jour Web et serveur ; installateurs Android/Windows antérieurs conservés en attendant leur fabrication 0.30.0.
+
 v0.27.0 (révision 147) : protocole 17 — maisons du bourg habitées (15 intérieurs, 4 boutiques), les bêtes ne suivent plus personne dans le village, objets entiers sur téléphone, intérieurs dessinés seulement de près, Émeraude chargée en trois morceaux, orage de jour lisible, rues dégagées, arène à trois plus courte, compte abîmé isolé sans arrêter le jeu. `web/colis/` garde aussi les morceaux de la v0.26.0 : un joueur entré avant la mise à jour finit de charger les siens. Ils seront retirés à la version suivante.
 
 v0.26.0 (révision 146) : protocole 17 — **version de correction** : premiers passages et chargement d'Émeraude sans gros arrêts, 60 défauts sur 77 corrigés (caméra, gestes des héros, pattes des bêtes, sauvegardes, étals, sols, linges, noms, repère d'objectif, récompenses), maisons de pêcheurs ouvertes, avis de recherche de la semaine et mission de l'alarme réparés.
