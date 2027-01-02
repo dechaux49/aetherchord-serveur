@@ -1,0 +1,98 @@
+name: AERION - contrôler la retouche mémoire sur le VPS historique
+on:
+  push:
+    branches: [recette-memfs-r34]
+    paths: ['.github/workflows/verifier-memfs-production.yml']
+permissions: {}
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - name: Attendre les seuls nouveaux fichiers Web et attester les services
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 -u - <<'PY'
+          import hashlib,urllib.request,time,json,socket,ssl,base64,os,concurrent.futures
+          HOST="jeu.castawayminer.com"
+          SITE="https://"+HOST+"/"
+          H={"index.html":"eb6668a9a25cf3ca358aa5c81559646d849ace89938f19a4d98ad6017372a600","index.js":"2fc198fa78f4e190163ea210c535e0839aab9b12504775a524d1758c91bc9489","colis/colis.js":"862e9c35609b51e4b81ab3494f770c7ab177c96f8475a6e31f834ffef929e6f8","colis/colis.json":"62aa6576b93c0146934348121308f696f5c0416faef4044db8e7ea972ccfd434","index.wasm":"ff9a6dd128625680e56144c68144397c3ae8118f7b4af23ade85e5adee4446e0"}
+          def http(p,method="GET"):
+              return urllib.request.urlopen(urllib.request.Request(SITE+p,method=method,headers={"Cache-Control":"no-cache","Accept-Encoding":"identity"}),timeout=15)
+          def read(p):
+              with http(p) as r: return r.read()
+          def sha(x): return hashlib.sha256(x).hexdigest()
+          def ws():
+              with socket.create_connection((HOST,443),timeout=8) as tcp:
+                  with ssl.create_default_context().wrap_socket(tcp,server_hostname=HOST) as s:
+                      k=base64.b64encode(os.urandom(16)).decode()
+                      s.sendall((f"GET /ws HTTP/1.1\r\nHost: {HOST}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {k}\r\n\r\n").encode())
+                      b=b""
+                      while b"\r\n\r\n" not in b and len(b)<16384:
+                          c=s.recv(4096)
+                          if not c: break
+                          b+=c
+                      assert b" 101 " in b.split(b"\r\n")[0]
+          for n in range(1,51):
+              try:
+                  assert all(sha(read(p))==H[p] for p in list(H)[:3])
+                  ws()
+                  print("NOUVELLE RETOUCHE WEB et WebSocket 101 confirmés",flush=True);break
+              except Exception as e:
+                  print("ATTENTE VPS",n,type(e).__name__,flush=True)
+                  if n<50: time.sleep(15)
+          else: raise SystemExit("BASCULE NON CONFIRMEE ; ne pas forcer")
+          for p,h in H.items():
+              b=read(p);assert sha(b)==h,p
+              print("HTTP SHA256 OK",p,len(b),flush=True)
+          m=json.loads(read("colis/colis.json"));assert len(m)==137
+          def head(v):
+              with http("colis/"+v["f"],"HEAD") as r: assert r.status==200 and int(r.headers["Content-Length"])==v["t"]
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:list(pool.map(head,m.values()))
+          print("COLIS 137/137 tailles exactes",flush=True)
+          for p in ("appli/AERION.apk","appli/AERION-Windows.zip"):
+              with http(p,"HEAD") as r:
+                  assert r.status==200 and int(r.headers["Content-Length"])>1000000
+                  print("ANCIEN INSTALLATEUR",p,r.status,r.headers["Content-Length"],flush=True)
+          ws()
+          PY
+      - name: Contrôler le véritable démarrage Chrome sur la version déployée
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          google-chrome --version
+          chromedriver --port=9515 >/tmp/aerion-driver.log 2>&1 &
+          DRIVER=$!
+          trap 'kill "$DRIVER" 2>/dev/null || true' EXIT
+          sleep 1
+          python3 -u - <<'PY'
+          import base64, json, time, urllib.request, hashlib
+          root="http://127.0.0.1:9515"
+          def req(path,data=None,method=None):
+              b=None if data is None else json.dumps(data).encode()
+              with urllib.request.urlopen(urllib.request.Request(root+path,data=b,method=method,headers={"Content-Type":"application/json"}),timeout=45) as r:return json.load(r)["value"]
+          s=req("/session",{"capabilities":{"alwaysMatch":{"browserName":"chrome","goog:chromeOptions":{"args":["--headless=new","--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader","--window-size=1280,720"]},"goog:loggingPrefs":{"browser":"ALL"},"pageLoadStrategy":"eager"}}})["sessionId"];p="/session/"+s
+          try:
+              req(p+"/url",{"url":"https://jeu.castawayminer.com/?solo"})
+              check="return {notice:document.getElementById('status-notice')?.innerText||'',ready:!document.getElementById('status')&&document.querySelector('canvas')?.width>300,scripts:Array.from(document.scripts).map(s=>s.src).filter(s=>s.includes('index.js?v=')||s.includes('colis.js?v='))}"
+              for n in range(35):
+                  x=req(p+"/execute/sync",{"script":check,"args":[]})
+                  if x["notice"]: raise RuntimeError(x["notice"])
+                  if x["ready"]:break
+                  time.sleep(3)
+              else:raise RuntimeError("Démarrage non terminé")
+              assert len(x["scripts"])==2 and any("index.js?v=2fc198fa78f4e190" in z for z in x["scripts"]) and any("colis.js?v=862e9c35609b51e4" in z for z in x["scripts"]),x
+              time.sleep(3)
+              shot=base64.b64decode(req(p+"/screenshot"));assert len(shot)>20000
+              print("ECRAN PUBLIC",len(shot),hashlib.sha256(shot).hexdigest(),x,flush=True)
+              logs=req(p+"/log",{"type":"browser"})
+              got=False
+              for a in logs:
+                  msg=a.get("message","")
+                  if "OpenGL API" in msg and "WebGL 2.0" in msg: got=True;print(msg[:350],flush=True)
+                  assert not any(z in msg.lower() for z in ("runtimeerror","abort(","colis illisible"))
+              assert got,"WebGL2 non attesté"
+              print("BILAN retouche publique exacte et écran Godot WebGL2; pas de parcours ou test Android.",flush=True)
+          finally:req(p,method="DELETE")
+          PY
