@@ -1,0 +1,63 @@
+name: AERION - préparer la retouche mémoire Web vérifiée
+on:
+  push:
+    branches: [recette-memfs-r34]
+    paths: ['.github/workflows/livraison-memfs-r34.yml']
+permissions:
+  contents: write
+jobs:
+  preparer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a026518f15ca9246f340d0bb921681a2aecfa420
+      - name: Préparer uniquement les trois fichiers Web exacts et l'inventaire, branche séparée
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = a026518f15ca9246f340d0bb921681a2aecfa420
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          H={"web/index.html":"98ecb3b03860fa9caaaff08798185e07bae6175876cad3aed8d9a88e82035ae9","web/index.js":"d95be9d8636dbd2569062b34fdcee246a2da3eac3697367ba47c173f201cb639","web/colis/colis.js":"02e71bad1ccfa23c2ccb8717be7d9ce32e2249b8996c6f44fd83f993a2468646"}
+          N={"web/index.html":"eb6668a9a25cf3ca358aa5c81559646d849ace89938f19a4d98ad6017372a600","web/index.js":"2fc198fa78f4e190163ea210c535e0839aab9b12504775a524d1758c91bc9489","web/colis/colis.js":"862e9c35609b51e4b81ab3494f770c7ab177c96f8475a6e31f834ffef929e6f8"}
+          for path,wanted in H.items(): assert sha(Path(path).read_bytes())==wanted,path
+          def rep(s,a,b):
+              assert s.count(a)==1,a
+              return s.replace(a,b,1)
+          i=Path("web/index.js").read_text();l=Path("web/colis/colis.js").read_text();h=Path("web/index.html").read_text()
+          i=rep(i,'copy_to_fs:function(path,buffer){','copy_to_fs:function(path,buffer,prendre=false){')
+          i=rep(i,'FS.writeFile(path,new Uint8Array(buffer))',r'FS.writeFile(path,new Uint8Array(buffer),{canOwn:prendre===true&&buffer instanceof ArrayBuffer&&/^\/colis\/[a-zA-Z0-9_]+\.pck$/.test(path)})')
+          i=rep(i,'copyToFS: function (path, buffer) {','copyToFS: function (path, buffer, prendre = false) {')
+          i=rep(i,"this.rtenv['copyToFS'](path, buffer);","this.rtenv['copyToFS'](path, buffer, prendre);")
+          l=rep(l,'function poser(nom) {','function poser(nom, prendre = false) {')
+          l=rep(l,"moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom]);","moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom], prendre);")
+          l=rep(l,"\t\tfinir(d.nom);\n\t\tif (d.nom !== 'base') { poser(d.nom); }","\t\tconst sansAttente = !(attentes[d.nom] || []).length;\n\t\tfinir(d.nom);\n\t\tif (d.nom !== 'base') { poser(d.nom, sansAttente); }")
+          h=rep(h,'index.js?v='+H["web/index.js"][:16],'index.js?v='+N["web/index.js"][:16])
+          h=rep(h,'colis.js?v='+H["web/colis/colis.js"][:16],'colis.js?v='+N["web/colis/colis.js"][:16])
+          vals={"web/index.html":h,"web/index.js":i,"web/colis/colis.js":l}
+          for p,s in vals.items():
+              b=s.encode()
+              assert sha(b)==N[p],p
+              Path(p).write_bytes(b)
+              print("FICHIER exact",p,N[p])
+          inv=Path("RELEASE_SHA256SUMS")
+          content=inv.read_text()
+          for p in H:
+              content=rep(content,H[p]+"  "+p+"\n",N[p]+"  "+p+"\n")
+          inv.write_text(content)
+          print("INVENTAIRE",len(content.splitlines()),sha(inv.read_bytes()))
+          PY
+          node --check web/index.js
+          node --check web/colis/colis.js
+          sha256sum --quiet -c RELEASE_SHA256SUMS
+          test "$(git diff --name-only | sort | tr '\n' ' ')" = "RELEASE_SHA256SUMS web/colis/colis.js web/index.html web/index.js "
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add RELEASE_SHA256SUMS web/colis/colis.js web/index.html web/index.js
+          git commit -m "AERION 0.30.0 : retouche Web mémoire vérifiée (aucun colis modifié)"
+          git push origin HEAD:refs/heads/livraison-memfs-r34
+          echo "BILAN préparation réussie, main non modifiée"
