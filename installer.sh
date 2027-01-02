@@ -53,6 +53,84 @@ else
 fi
 chown -R root:root "$BASE"
 chmod -R a+rX "$BASE"
+# Livraison compressée : reconstruire le PCK vérifié, jamais lancer un gzip comme un PCK.
+cat > /usr/local/bin/.aetherchord-preparer-pck.nouveau <<'PREPARER_PCK'
+#!/usr/bin/env python3
+"""Verify a compressed deployment in an isolated git worktree before shutdown."""
+import gzip, hashlib, os, re, shutil, sys, tempfile
+from pathlib import Path, PurePosixPath
+
+BLOCK=1024*1024
+MAX_PCK=512*BLOCK
+MAX_TOTAL=2*1024*BLOCK
+GZIP="aetherchord.pck.gz"
+HASH="aetherchord.pck.sha256"
+INV="RELEASE_SHA256SUMS"
+
+def need(ok,message):
+    if not ok: raise ValueError(message)
+def digest(p):
+    with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+def valid(n):
+    q=PurePosixPath(n)
+    return not q.is_absolute() and q.as_posix()==n and '..' not in q.parts and '\\' not in n and (n in (GZIP,HASH,"VERSION") or n.startswith("web/"))
+def prepare(root):
+    root=root.resolve(strict=True)
+    for n in (GZIP,HASH,INV,"VERSION"):
+        p=root/n
+        need(p.is_file() and not p.is_symlink(), "Metadonnée manquante ou lien")
+    need((root/INV).stat().st_size<2*BLOCK,"Inventaire excessif")
+    expected={}
+    for line in (root/INV).read_text('ascii').splitlines():
+        m=re.fullmatch(r'([0-9a-f]{64})  (.+)',line)
+        need(m and valid(m[2]) and m[2] not in expected,"Inventaire invalide")
+        expected[m[2]]=m[1]
+    need(set((GZIP,HASH,"VERSION","web/index.html","web/index.js","web/colis/colis.json"))<=set(expected),"Fichiers essentiels manquants")
+    need(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+\n?',(root/'VERSION').read_text('ascii')) is not None,"Version invalide")
+    web=root/'web'
+    need(web.is_dir() and not web.is_symlink(),"Web absent")
+    actual=set()
+    for p in web.rglob('*'):
+        need(not p.is_symlink() and (p.is_file() or p.is_dir()),"Lien ou fichier Web spécial")
+        if p.is_file(): actual.add(p.relative_to(root).as_posix())
+    need(set(expected)==actual|{GZIP,HASH,"VERSION"},"Inventaire non fermé")
+    total=0
+    for n,h in expected.items():
+        p=root/n
+        need(p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(root),"Chemin non autorisé")
+        total+=p.stat().st_size
+        need(total<=MAX_TOTAL and digest(p)==h,"Empreinte invalide ou volume excessif")
+    h=(root/HASH).read_text('ascii')
+    m=re.fullmatch(r'([0-9a-f]{64})  aetherchord\.pck\n',h)
+    need(m is not None,"Empreinte du PCK absente")
+    need(shutil.disk_usage(root).free>=MAX_PCK+1024*BLOCK,"Espace libre insuffisant")
+    # Ne remplace le PCK existant que lorsque l'ensemble des vérifications réussit.
+    fd,tmp=tempfile.mkstemp(prefix=".aetherchord.pck-",dir=root)
+    tmp=Path(tmp)
+    try:
+        n=0; d=hashlib.sha256()
+        with os.fdopen(fd,"wb") as out,gzip.open(root/GZIP,"rb") as src:
+            while c:=src.read(BLOCK):
+                n+=len(c); need(n<=MAX_PCK,"PCK décompressé trop grand")
+                if n==len(c): need(c[:4]==b"GDPC","PCK illisible")
+                d.update(c); out.write(c)
+            need(n>4 and d.hexdigest()==m[1],"PCK décompressé non conforme")
+            out.flush(); os.fsync(out.fileno())
+        os.chmod(tmp,0o644)
+        os.replace(tmp,root/"aetherchord.pck")
+        print(f"PCK et livraison vérifiés : {len(expected)} fichiers, {n} octets")
+    finally:
+        if tmp.exists(): tmp.unlink()
+
+if __name__=="__main__":
+    try: prepare(Path(sys.argv[1]))
+    except (ValueError,OSError) as exc: sys.exit(f"PRÉPARATION REFUSÉE : {exc}")
+PREPARER_PCK
+poser aetherchord-preparer-pck
+if [ -f "$BASE/depot/aetherchord.pck.gz" ]; then
+  /usr/local/bin/aetherchord-preparer-pck "$BASE/depot"
+fi
+test -s "$BASE/depot/aetherchord.pck"
 echo "Version : $(cat "$BASE/depot/VERSION" 2>/dev/null || echo inconnue)"
 
 dire "5/6 Service qui démarre tout seul"
@@ -166,7 +244,7 @@ for essai in 1 2 3; do
   [ "$code" -eq 1 ] || break
   sleep 2
 done
-if [ "$code" -gt 1 ]; then
+if [ "$code" -ne 0 ]; then
   echo "SAUVEGARDE ÉCHOUÉE : tar a rendu le code $code." >&2
   exit 1
 fi
@@ -193,6 +271,10 @@ if mauvais:
     sys.exit("Fichier de données illisible dans la copie : " + ", ".join(mauvais[:5]))
 PY
 fi
+if [ "$verif" = douteuse ] && [ "$motif" = essai ]; then
+  echo "SAUVEGARDE REFUSÉE : copie d'essai non valide." >&2
+  exit 1
+fi
 if [ "$verif" = douteuse ] && [ "$motif" != essai ]; then
   # Un fichier de données est déjà abîmé sur le serveur : cette copie ne compte pas parmi les 3 bonnes et ne
   # chasse aucune d'elles. Elle est gardée à part (une seule, remplacée à chaque fois) pour pouvoir l'examiner.
@@ -201,7 +283,7 @@ if [ "$verif" = douteuse ] && [ "$motif" != essai ]; then
   mv "$tmp" "$DEST/copie-a-verifier.tar.gz.garde"
   trap - EXIT
   echo "ATTENTION : copie mise à part ($DEST/copie-a-verifier.tar.gz.garde). Les copies vérifiées précédentes sont conservées." >&2
-  exit 0
+  exit 1
 fi
 if [ "$motif" = essai ]; then
   echo "Copie d'essai réussie ($fichiers fichiers)."
@@ -316,24 +398,31 @@ mettre_de_cote() {
   mkdir -p "$V"
   # Restes d'une copie interrompue (dossiers provisoires de ce script uniquement).
   rm -rf -- /var/backups/aetherchord/versions/.en-cours.*
-  if [ ! -f "$D/aetherchord.pck" ] || [ ! -d "$D/web" ]; then return 0; fi
+  if [ ! -f "$D/aetherchord.pck" ] || [ ! -d "$D/web" ]; then return 1; fi
   ancienne="v${numero:-inconnue}-$(printf '%s' "$avant" | cut -c1-8)"
-  if [ -e "$V/$ancienne" ]; then return 0; fi        # déjà gardée lors d'un essai précédent
+  if [ -e "$V/$ancienne" ]; then
+    cmp -s "$D/aetherchord.pck" "$V/$ancienne/aetherchord.pck" &&
+      diff -qr "$D/web" "$V/$ancienne/web" >/dev/null
+    return $?
+  fi
   besoin=$(du -sk "$D/aetherchord.pck" "$D/web" 2>/dev/null | awk '{s+=$1} END {print s+0}')
   # Disque trop plein : un disque plein empêcherait la copie des données, donc toute mise à jour. On fait de la place.
   while [ "$(libre_ko)" -le $((besoin + RESERVE_KO)) ]; do effacer_la_plus_vieille || break; done
   if [ "$(libre_ko)" -le $((besoin + RESERVE_KO)) ]; then
-    echo "Attention : pas assez de place pour garder la version $ancienne." >&2
-    return 0
+    echo "Mise à jour refusée : pas assez de place pour garder $ancienne." >&2
+    return 1
   fi
   depot_tmp=$(mktemp -d /var/backups/aetherchord/versions/.en-cours.XXXXXX)
-  if cp -a "$D/aetherchord.pck" "$D/web" "$depot_tmp/" && cp "$D/VERSION" "$D/installer.sh" "$depot_tmp/" 2>/dev/null; then
+  if cp -a "$D/aetherchord.pck" "$D/web" "$depot_tmp/" && cp "$D/VERSION" "$D/installer.sh" "$depot_tmp/" 2>/dev/null &&
+    cmp -s "$D/aetherchord.pck" "$depot_tmp/aetherchord.pck" &&
+    diff -qr "$D/web" "$depot_tmp/web" >/dev/null; then
     mv -T "$depot_tmp" "$V/$ancienne"
     touch "$V/$ancienne"
     echo "Version mise de côté : $ancienne"
   else
     rm -rf -- "${depot_tmp:?}"
-    echo "Attention : la version $ancienne n'a pas pu être mise de côté." >&2
+    echo "Mise à jour refusée : la version $ancienne n'a pas pu être vérifiée." >&2
+    return 1
   fi
   if [ "$(taille_versions)" -ge "$LIMITE_KO" ]; then
     but=$(($(taille_versions) - LIBERER_KO))
@@ -356,6 +445,25 @@ if [ "$avant" != "$apres" ]; then
   nouveau=$(git -C "$D" show origin/main:VERSION 2>/dev/null | propre || true)
   motif=avant-maj
   [ "$numero" != "$nouveau" ] || motif=retouche
+  # 0. Préparer et vérifier le prochain PCK et chaque fichier Web avant de déranger les joueurs.
+  # Le dépôt actuel reste intact ; git archive sélectionne seulement les fichiers de livraison.
+  temporaire=$(mktemp -d "$D/../.maj-preparation.XXXXXXXX")
+  nettoyage() { rm -rf -- "${temporaire:?}"; }
+  trap nettoyage EXIT
+  if git -C "$D" cat-file -e "$apres:aetherchord.pck.gz" 2>/dev/null; then
+    mkdir "$temporaire/livraison"
+    git -C "$D" archive "$apres" web aetherchord.pck.gz aetherchord.pck.sha256 RELEASE_SHA256SUMS VERSION |
+      tar -xf - -C "$temporaire/livraison"
+    /usr/local/bin/aetherchord-preparer-pck "$temporaire/livraison" || {
+      echo "MISE À JOUR REFUSÉE : livraison non conforme." >&2
+      exit 1
+    }
+  else
+    git -C "$D" cat-file -e "$apres:aetherchord.pck" || exit 1
+  fi
+  # Garder aussi le PCK présent hors Git si la version précédente était compressée.
+  cp -a "$D/aetherchord.pck" "$temporaire/ancien.pck"
+  cmp -s "$D/aetherchord.pck" "$temporaire/ancien.pck"
   # 1. La copie des données passera-t-elle ? Sinon rien ne bouge, personne n'est dérangé, nouvel essai dans 5 minutes.
   if ! /usr/local/bin/aetherchord-sauvegarde essai; then
     echo "MISE À JOUR REPORTÉE : la copie des données a échoué. Le jeu reste en ligne dans sa version actuelle." >&2
@@ -363,13 +471,45 @@ if [ "$avant" != "$apres" ]; then
   fi
   # 2. La version qui s'en va est mise de côté (seulement quand le numéro change : une version se publie parfois en
   #    plusieurs petits envois, et seul le premier trouve encore l'ancienne entière).
-  if [ "$motif" = avant-maj ]; then mettre_de_cote "$numero" "$avant" || true; fi
+  mettre_de_cote "$numero" "$avant" || {
+    echo "MISE À JOUR REFUSÉE : retour arrière non disponible." >&2
+    exit 1
+  }
+  # Les changements du programme d'installation sont une opération distincte, jamais mélangée à un passage gzip.
+  installateur_change=$(git -C "$D" diff --name-only "$avant" "$apres" -- installer.sh)
+  if [ -d "$temporaire/livraison" ] && [ -n "$installateur_change" ]; then
+    echo "MISE À JOUR REFUSÉE : séparer installation de l'outil et livraison compressée." >&2
+    exit 1
+  fi
   # 3. Les joueurs sont prévenus, les parties enregistrées, le jeu s'arrête.
   if systemctl is-active -q aetherchord; then
     echo "Mise à jour ${numero:-?} -> ${nouveau:-?} : les joueurs sont prévenus."
     /usr/local/bin/aetherchord-arret "$PREAVIS"
   fi
-  systemctl stop aetherchord || true
+  # Avant l'arrêt, une erreur doit relancer l'ancienne version, pas seulement la version en cours de copie.
+  bascule=0
+  secours() {
+    code=$?
+    trap - EXIT
+    if [ "$bascule" -eq 1 ]; then
+      systemctl stop aetherchord || true
+      if git -C "$D" reset -q --hard "$avant" &&
+        install -m 644 "$temporaire/ancien.pck" "$D/aetherchord.pck.nouveau" &&
+        mv -f "$D/aetherchord.pck.nouveau" "$D/aetherchord.pck"; then
+        echo "RETOUR AUTOMATIQUE : version $numero rétablie." >&2
+      else
+        echo "ERREUR CRITIQUE : restauration impossible ; copie conservée." >&2
+        echo "$temporaire" >&2
+        exit 1
+      fi
+      date -u > "$PAUSE" || true
+    fi
+    systemctl start aetherchord || true
+    nettoyage
+    exit "$code"
+  }
+  trap secours EXIT
+  systemctl stop aetherchord
   # 4. La vraie copie, avec les toutes dernières actions. Sans elle, l'ancienne version repart telle quelle.
   if ! /usr/local/bin/aetherchord-sauvegarde "$motif"; then
     date -u > "$PAUSE" || true
@@ -378,16 +518,41 @@ if [ "$avant" != "$apres" ]; then
     exit 1
   fi
   rm -f -- /var/backups/aetherchord/.maj-en-pause /var/backups/aetherchord/.reports-maj
-  # 5. La nouvelle version est posée, puis le jeu repart. Quoi qu'il arrive ensuite, il ne reste pas arrêté.
-  trap 'systemctl start aetherchord || true' EXIT
-  installateur_change=$(git -C "$D" diff --name-only "$avant" "$apres" -- installer.sh)
-  git -C "$D" reset -q --hard origin/main
+  # 5. Bascule sur le commit exact qui a été préparé, puis contrôle du VRAI nouveau service.
+  bascule=1
+  git -C "$D" reset -q --hard "$apres"
+  if [ -d "$temporaire/livraison" ]; then
+    install -m 644 "$temporaire/livraison/aetherchord.pck" "$D/aetherchord.pck.nouveau"
+    mv -f "$D/aetherchord.pck.nouveau" "$D/aetherchord.pck"
+    diff -qr "$temporaire/livraison/web" "$D/web" >/dev/null
+  fi
   chmod -R a+rX "$D"
   if [ -n "$installateur_change" ]; then
     AETHERCHORD_COPIE_FAITE=1 bash "$D/installer.sh"
   else
     systemctl start aetherchord
   fi
+  pret=0
+  for _ in $(seq 60); do
+    invocation=$(systemctl show aetherchord -p InvocationID --value)
+    if [ -n "$invocation" ] && systemctl is-active --quiet aetherchord &&
+       journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager | grep SERVEUR_PRET >/dev/null; then
+      pret=1
+      break
+    fi
+    sleep 2
+  done
+  [ "$pret" = 1 ] || { echo "Nouveau serveur non prêt." >&2; exit 1; }
+  # Une négociation locale vérifie aussi que le port du jeu répond.
+  python3 - <<'WS'
+import base64, os, socket
+key=base64.b64encode(os.urandom(16)).decode()
+with socket.create_connection(("127.0.0.1",24567),timeout=5) as s:
+    s.sendall((f"GET / HTTP/1.1\r\nHost: 127.0.0.1:24567\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    if b" 101 " not in s.recv(4096): raise SystemExit("Négociation WebSocket refusée")
+WS
+  bascule=0
+  trap nettoyage EXIT
   echo "Mise à jour : $(cat "$D/VERSION" 2>/dev/null)"
   # Rév. 136 — place disque : on ne garde que la version en ligne (les anciennes s'accumulaient, ~200 Mo chacune).
   git -C "$D" reflog expire --expire=now --all || true
