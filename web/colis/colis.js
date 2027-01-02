@@ -379,11 +379,11 @@
 		for (const a of attentes[nom] || []) { if (erreur) { a[1](new Error(erreur)); } else { a[0](paquets[nom]); } }
 		delete attentes[nom];
 	}
-	function poser(nom) {
+	function poser(nom, prendre = false) {
 		if (!moteur || !paquets[nom] || etats[nom] !== 2) { return; }
 		const debut = performance.now();
 		try {
-			moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom]);
+			moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom], prendre);
 			if (window.AERION_AJOUTER) { window.AERION_AJOUTER('colis ' + nom, debut); }
 		} catch (e) {
 			/* plus de place en mémoire : ce colis est repris plus tard, et les autres continuent */
@@ -405,8 +405,9 @@
 		w.nom = '';
 		etats[d.nom] = 2;
 		paquets[d.nom] = d.paquet;
+		const sansAttente = !(attentes[d.nom] || []).length;
 		finir(d.nom);
-		if (d.nom !== 'base') { poser(d.nom); }
+		if (d.nom !== 'base') { poser(d.nom, sansAttente); }
 		lancer();
 	}
 	const Colis = {
