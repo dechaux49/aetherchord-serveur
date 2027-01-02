@@ -1,0 +1,13 @@
+name: AERION - disponibilité de fabrication standard publique
+on:
+  push:
+    branches: [preparation-r34-transfert]
+    paths: ['.github/workflows/controle-transfert-r34.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo 'OK machine standard publique disponible ; aucun changement de production'
