@@ -22,7 +22,7 @@ if [ "$(id -u)" -ne 0 ]; then echo "Lance ce script avec sudo."; exit 1; fi
 dire "1/6 Paquets nécessaires"
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o DPkg::Lock::Timeout=900 update -qq
-apt-get -o DPkg::Lock::Timeout=900 install -y -qq curl unzip git ufw ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+apt-get -o DPkg::Lock::Timeout=900 install -y -qq python3 curl unzip git ufw ca-certificates gnupg debian-keyring debian-archive-keyring apt-transport-https >/dev/null
 
 dire "2/6 Compte dédié au jeu"
 id aetherchord >/dev/null 2>&1 || useradd --system --home-dir /var/lib/aetherchord --create-home --shell /usr/sbin/nologin aetherchord
@@ -524,6 +524,7 @@ if [ "$avant" != "$apres" ]; then
   if [ -d "$temporaire/livraison" ]; then
     install -m 644 "$temporaire/livraison/aetherchord.pck" "$D/aetherchord.pck.nouveau"
     mv -f "$D/aetherchord.pck.nouveau" "$D/aetherchord.pck"
+    rm -f -- "$D/web/preparation-r34.json"
     diff -qr "$temporaire/livraison/web" "$D/web" >/dev/null
   fi
   chmod -R a+rX "$D"
@@ -652,6 +653,29 @@ ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 ufw status | sed -n 1,8p
 
+# Témoin public de l'installation effective de l'outil de livraison, sans identifiant de machine ni données joueur.
+# L'ancien Godot continue de servir 0.29.1 jusqu'à la deuxième étape de publication.
+if [ "$(cat "$BASE/depot/VERSION" 2>/dev/null)" = "0.29.1" ] &&
+  test -x /usr/local/bin/aetherchord-preparer-pck &&
+  grep -q 'RETOUR AUTOMATIQUE' /usr/local/bin/aetherchord-maj &&
+  systemctl is-active --quiet aetherchord; then
+  _pret=0
+  for _ in $(seq 30); do
+    _inv=$(systemctl show aetherchord -p InvocationID --value)
+    if [ -n "$_inv" ] && systemctl is-active --quiet aetherchord &&
+       journalctl "_SYSTEMD_INVOCATION_ID=$_inv" --no-pager | grep SERVEUR_PRET >/dev/null; then
+      _pret=1
+      break
+    fi
+    sleep 2
+  done
+  if [ "$_pret" = 1 ]; then
+    printf '%s\n' '{"preparation":"R34","ancienne_version":"0.29.1","outil_decompression":true,"serveur_pret":true}' > "$BASE/depot/web/.preparation-r34.nouveau"
+    chmod 644 "$BASE/depot/web/.preparation-r34.nouveau"
+    mv -f "$BASE/depot/web/.preparation-r34.nouveau" "$BASE/depot/web/preparation-r34.json"
+  fi
+fi
+
 sleep 4
 dire "RÉSULTAT"
 if systemctl is-active --quiet aetherchord && journalctl -u aetherchord --since "-1min" --no-pager | grep -q SERVEUR_PRET; then
@@ -667,3 +691,4 @@ else
   echo "PROBLÈME : le serveur ne tourne pas. Envoie une capture de ceci à Claude :"
   systemctl status aetherchord --no-pager -l | tail -15
 fi
+
