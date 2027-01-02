@@ -1,0 +1,276 @@
+name: AERION - préparer la livraison vérifiée pour le dépôt historique
+on:
+  push:
+    branches: [preparation-r34-transfert]
+    paths: ['.github/workflows/preparer-livraison-r34.yml']
+permissions:
+  contents: write
+concurrency:
+  group: aerion-preparer-production-r34
+  cancel-in-progress: false
+jobs:
+  preparer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Récupérer seulement la branche isolée de préparation
+        uses: actions/checkout@v4
+        with:
+          ref: preparation-r34-installateur
+          fetch-depth: 1
+      - name: Télécharger le brouillon authentifié, préparer et contrôler tous les paquets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$GITHUB_REPOSITORY" = dechaux49/aetherchord-serveur
+          test "$(git rev-parse HEAD)" = 9be998fb5b15ba3c6af48bee0109c0171b09b8c8
+          d=$(mktemp -d "$RUNNER_TEMP/r34-XXXXXXXX")
+          cat > "$d/preparer.py" <<'PYTHON'
+          #!/usr/bin/env python3
+          """AERION: préparation hors ligne de l'artefact privé R34; ne modifie aucun service.
+          Usage: python3 preparer_livraison.py archive.zip /chemin/staging-r34-neuf
+          """
+          import argparse
+          from dataclasses import dataclass
+          import gzip
+          import hashlib
+          import json
+          import os
+          from pathlib import Path, PurePosixPath
+          import re
+          import shutil
+          import stat
+          import tempfile
+          import zipfile
+          
+          
+          @dataclass(frozen=True)
+          class Spec:
+              zip_sha256: str
+              inventory_sha256: str
+              pck_sha256: str
+              gzip_sha256: str
+              pck_bytes: int
+              file_count: int
+              parcel_count: int
+              voice_count: int
+              distribution_bytes: int
+          
+          
+          RELEASE = Spec(
+              "845220027428c144fb481f7974105f4eafb5220dcac3904ec648106cff8d9d2a",
+              "e6d703d0483f96082d33170b72942ff681958a43b555ad7edbcc9227f81a016b",
+              "4480e401807f1225a92d995d33ec9a3233b21c001fd98ae60d1145d25aa8f9a7",
+              "8983ba8d4c249acbaa7708f78f7c6eb392ff65d6891f752e243be20366bf10e8",
+              157658292, 4300, 137, 4149, 662145297)
+          ROOT_FILES = {"index.html", "index.js", "index.wasm", "index.wasm.br",
+                        "index.apple-touch-icon.png", "index.audio.position.worklet.js",
+                        "index.audio.worklet.js", "index.icon.png", "index.png"}
+          SUPPORT = {"web/colis/" + n for n in
+                     ("colis.json", "colis.js", "images.js", "fzstd-LICENCE.txt")}
+          PCK_GZIP = "serveur/aetherchord.pck.gz"
+          PCK_HASH = "serveur/aetherchord.pck.sha256"
+          SUMS = "SHA256SUMS"
+          BLOCK = 1024 * 1024
+          
+          
+          def require(condition, message):
+              if not condition:
+                  raise ValueError(message)
+          
+          
+          def sha(path):
+              with open(path, "rb") as f:
+                  return hashlib.file_digest(f, "sha256").hexdigest()
+          
+          
+          def safe_name(name):
+              rel = PurePosixPath(name)
+              return (not rel.is_absolute() and rel.as_posix() == name
+                      and all(part not in ("", ".", "..") for part in rel.parts)
+                      and "\\" not in name and not any(ord(c) < 32 for c in name))
+          
+          
+          def unique_json(data):
+              def pairs(items):
+                  result = {}
+                  for k, v in items:
+                      require(k not in result, "Clé JSON dupliquée")
+                      result[k] = v
+                  return result
+              return json.loads(data, object_pairs_hook=pairs)
+          
+          
+          def copy_checked(source, dest, length, expected):
+              digest = hashlib.sha256()
+              count = 0
+              with dest.open("xb") as out:
+                  while chunk := source.read(BLOCK):
+                      count += len(chunk)
+                      require(count <= length, "Flux plus grand que sa taille autorisée")
+                      digest.update(chunk)
+                      out.write(chunk)
+                  require(count == length and digest.hexdigest() == expected,
+                          f"Taille ou empreinte incorrecte : {dest.name}")
+                  out.flush()
+                  os.fsync(out.fileno())
+          
+          
+          def stage(artifact: Path, destination: Path, spec=RELEASE):
+              artifact = artifact.resolve(strict=True)
+              require(artifact.is_file(), "Archive absente")
+              # Ne jamais écrire dans l'arbre de jeu en production ou les données utilisateurs.
+              destination = destination.absolute()
+              parent = destination.parent.resolve(strict=True)
+              destination = parent / destination.name
+              require(not destination.exists() and not destination.is_symlink(),
+                      "La destination doit être entièrement nouvelle")
+              for forbidden in (Path("/opt/aetherchord/depot"), Path("/var/lib/aetherchord"),
+                                Path("/etc"), Path("/usr/local/bin")):
+                  require(not destination.is_relative_to(forbidden), "Destination active interdite")
+              require(sha(artifact) == spec.zip_sha256, "SHA256 de l'archive incorrect")
+              require(shutil.disk_usage(parent).free >= spec.distribution_bytes + spec.pck_bytes
+                      + 64 * BLOCK, "Espace libre insuffisant pour la préparation")
+              scratch = Path(tempfile.mkdtemp(prefix=".r34-preparation-", dir=parent))
+              try:
+                  with zipfile.ZipFile(artifact) as z:
+                      infos = {}
+                      for info in z.infolist():
+                          name = info.filename
+                          mode = info.external_attr >> 16
+                          # Les entrées de répertoire explicites éventuelles doivent être légitimes.
+                          if info.is_dir():
+                              require(safe_name(name.rstrip("/")) and name in
+                                      {"web/", "web/colis/", "web/voix/", "serveur/"},
+                                      "Répertoire non autorisé")
+                              require(stat.S_IFMT(mode) in (0, stat.S_IFDIR), "Type de répertoire interdit")
+                              continue
+                          require(safe_name(name) and name not in infos,
+                                  "Chemin non sûr ou entrée dupliquée")
+                          require(stat.S_IFMT(mode) in (0, stat.S_IFREG),
+                                  "Lien symbolique ou fichier spécial interdit")
+                          require(not info.flag_bits & 1, "Entrée chiffrée interdite")
+                          require(0 < info.file_size < 100 * BLOCK, "Taille de fichier non autorisée")
+                          infos[name] = info
+                      require(len(infos) == spec.file_count + 2, "Nombre de fichiers incorrect")
+                      require(SUMS in infos and PCK_HASH in infos, "Métadonnées de contrôle absentes")
+                      require(infos[SUMS].file_size < 2 * BLOCK and infos[PCK_HASH].file_size < 200,
+                              "Métadonnées de contrôle disproportionnées")
+                      inventory = z.read(SUMS)
+                      require(hashlib.sha256(inventory).hexdigest() == spec.inventory_sha256,
+                              "SHA256 de la liste fermée incorrect")
+                      expected = {}
+                      for line in inventory.decode("ascii").splitlines():
+                          match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+                          require(match is not None, "Ligne d'inventaire invalide")
+                          h, name = match.groups()
+                          require(safe_name(name) and name not in expected, "Inventaire ambigu")
+                          expected[name] = h
+                      require(len(expected) == spec.file_count and
+                              set(infos) == set(expected) | {SUMS, PCK_HASH},
+                              "Entrée manquante ou surnuméraire")
+                      require(sum(infos[n].file_size for n in expected) == spec.distribution_bytes,
+                              "Volume total incorrect")
+                      require(z.read(PCK_HASH).decode("ascii") ==
+                              f"{spec.pck_sha256}  aetherchord.pck\n", "Empreinte PCK contradictoire")
+                      require(expected.get(PCK_GZIP) == spec.gzip_sha256, "Empreinte gzip contradictoire")
+                      mname = "web/colis/colis.json"
+                      require(mname in infos and infos[mname].file_size < 2 * BLOCK,
+                              "Manifeste Web absent ou trop grand")
+                      manifest_bytes = z.read(mname)
+                      require(hashlib.sha256(manifest_bytes).hexdigest() == expected[mname],
+                              "Manifeste Web altéré")
+                      manifest = unique_json(manifest_bytes)
+                      require(isinstance(manifest, dict) and len(manifest) == spec.parcel_count,
+                              "Nombre de colis incorrect")
+                      require("region3" in manifest and "region4" in manifest, "Régions 3/4 absentes")
+                      parcels = set()
+                      for item in manifest.values():
+                          require(isinstance(item, dict), "Description de colis invalide")
+                          filename = item.get("f", "")
+                          require(isinstance(filename, str) and
+                                  re.fullmatch(r"[a-zA-Z0-9_]+-[0-9a-f]{12}\.aec", filename),
+                                  "Nom de colis non autorisé")
+                          parcels.add("web/colis/" + filename)
+                      require(len(parcels) == spec.parcel_count, "Collision de colis")
+                      voices = {n for n in expected if re.fullmatch(r"web/voix/[a-zA-Z0-9_.-]+\.voix", n)}
+                      require(len(voices) == spec.voice_count, "Nombre de voix incorrect")
+                      runtime = {"web/" + n for n in ROOT_FILES} & set(expected)
+                      require({"web/index.html", "web/index.js", "web/index.wasm"} <= runtime,
+                              "Runtime Web incomplet")
+                      require(set(expected) == runtime | SUPPORT | parcels | voices | {PCK_GZIP},
+                              "Fichier hors périmètre de distribution")
+                      for name, digest in expected.items():
+                          target = scratch / name
+                          target.parent.mkdir(parents=True, exist_ok=True)
+                          with z.open(infos[name]) as source:
+                              copy_checked(source, target, infos[name].file_size, digest)
+                  pck = scratch / "aetherchord.pck"
+                  with gzip.open(scratch / PCK_GZIP, "rb") as source:
+                      copy_checked(source, pck, spec.pck_bytes, spec.pck_sha256)
+                  with pck.open("rb") as f:
+                      require(f.read(4) == b"GDPC", "En-tête PCK invalide")
+                  (scratch / "VERSION").write_text("0.30.0\n", encoding="ascii")
+                  (scratch / SUMS).write_bytes(inventory)
+                  (scratch / PCK_HASH).write_text(f"{spec.pck_sha256}  aetherchord.pck\n", encoding="ascii")
+                  # Sur Linux, publication dans un dossier de préparation neuf; pas de remplacement d'une version existante.
+                  require(not destination.exists() and not destination.is_symlink(), "Destination apparue")
+                  os.rename(scratch, destination)
+                  return {"etat": "preparation uniquement", "version": "0.30.0",
+                          "fichiers_verifies": len(expected), "colis": len(parcels),
+                          "voix": len(voices), "pck_bytes": spec.pck_bytes,
+                          "destination": str(destination)}
+              finally:
+                  if scratch.exists():
+                      shutil.rmtree(scratch)
+          
+          
+          def main():
+              parser = argparse.ArgumentParser(description=__doc__)
+              parser.add_argument("archive", type=Path)
+              parser.add_argument("destination", type=Path)
+              args = parser.parse_args()
+              try:
+                  print(json.dumps(stage(args.archive, args.destination), ensure_ascii=False))
+              except (ValueError, OSError, zipfile.BadZipFile, RuntimeError) as error:
+                  parser.exit(1, f"ARRÊT AVANT BASCULE : {error}\n")
+          
+          
+          if __name__ == "__main__":
+              main()
+          PYTHON
+          mapfile -t assets < <(gh api --paginate repos/dechaux49/aetherchord-serveur/releases --jq '.[] | select(.draft == true and .tag_name == "r34-livraison-20270102") | .assets[] | select(.name == "AERION-030-R34-paquets-verifies.zip") | [.id,.size] | @tsv')
+          test "${#assets[@]}" = 1
+          read -r id size <<< "${assets[0]}"
+          test "$size" = 663196052
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api -H 'Accept: application/octet-stream' "repos/dechaux49/aetherchord-serveur/releases/assets/$id" > "$d/paquet.zip"
+          echo '845220027428c144fb481f7974105f4eafb5220dcac3904ec648106cff8d9d2a  paquet.zip' | (cd "$d"; sha256sum -c -)
+          python3 "$d/preparer.py" "$d/paquet.zip" "$d/preparation"
+          # Écrire exclusivement le jeu compilé. Aucun fichier issu du dépôt source.
+          git rm -qr -- web
+          git rm -q -- aetherchord.pck
+          cp -a "$d/preparation/web" web
+          cp "$d/preparation/serveur/aetherchord.pck.gz" aetherchord.pck.gz
+          cp "$d/preparation/serveur/aetherchord.pck.sha256" aetherchord.pck.sha256
+          cp "$d/preparation/VERSION" VERSION
+          { find web -type f -print0; printf '%s\0' aetherchord.pck.gz aetherchord.pck.sha256 VERSION; } | sort -z | xargs -0 sha256sum > RELEASE_SHA256SUMS
+          echo '67a03dfc02bf4ddac17f17b1002dfe881263b1903ff635cef5e7e0a6b865db6b  RELEASE_SHA256SUMS' | sha256sum -c -
+          sha256sum --strict -c --quiet RELEASE_SHA256SUMS
+          test "$(find web -type f | wc -l)" = 4299
+          git add -- web aetherchord.pck.gz aetherchord.pck.sha256 RELEASE_SHA256SUMS VERSION
+          python3 - <<'PY'
+          import subprocess
+          paths=subprocess.check_output(["git","diff","--cached","--name-only","-z"]).decode().split("\0")
+          assert all(not n or n.startswith("web/") or n in {"aetherchord.pck","aetherchord.pck.gz","aetherchord.pck.sha256","RELEASE_SHA256SUMS","VERSION"} for n in paths)
+          print("OK contenu du commit : seuls les fichiers de livraison prévus")
+          PY
+          test -z "$(git ls-remote --heads origin refs/heads/candidat-r34-livraison)"
+          git config user.name "AERION - intégration vérifiée"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "AERION 0.30.0 : régions 3 et 4, artefact vérifié et serveur compressé"
+          git push origin HEAD:refs/heads/candidat-r34-livraison
+          echo "BILAN préparation de la branche candidat-r34-livraison réussie, main non modifiée"
