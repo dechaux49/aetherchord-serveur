@@ -1,0 +1,70 @@
+name: AERION - contrôler la version 0.30.0 réellement en ligne
+on:
+  push:
+    branches: [preparation-r34-transfert]
+    paths: ['.github/workflows/verifier-production-r34.yml']
+permissions: {}
+jobs:
+  verifier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Vérifier site historique, runtime, régions et négociation WebSocket
+        run: |
+          python3 -u - <<'PY'
+          import base64, concurrent.futures, hashlib, json, os, re, socket, ssl, time, urllib.request
+          HOST="jeu.castawayminer.com"
+          SITE="https://"+HOST+"/"
+          HASHES={"colis/colis.json":"62aa6576b93c0146934348121308f696f5c0416faef4044db8e7ea972ccfd434","index.html":"98ecb3b03860fa9caaaff08798185e07bae6175876cad3aed8d9a88e82035ae9","index.js":"d95be9d8636dbd2569062b34fdcee246a2da3eac3697367ba47c173f201cb639","index.wasm":"ff9a6dd128625680e56144c68144397c3ae8118f7b4af23ade85e5adee4446e0"}
+          REGIONS={"region3-f41c812990a0.aec":"f41c812990a0c651219fd518ebe6ddf6987acff6a24c90ff765251ea083188cf","region3_dedans-9d9feeff9335.aec":"9d9feeff9335ffd1d147cadca5637bb7d2c22322f6c74e66af70f9bc022b9866","region3_loin-869b21fa141e.aec":"869b21fa141e69f0ebf1dd5edbc775067d461c42af664a8b0001624e19c54c24","region3_vie-7df4f5a09478.aec":"7df4f5a09478dc647ab6b422afa5c511bd098a4b2f05314a10fca4bcff497192","region3_ville-23f54b26ea48.aec":"23f54b26ea484a9c06c5a194ee657b526add754de11256a022a87a39e0178218","region4-24e2dfd897ef.aec":"24e2dfd897ef5b5336069a26e2659a7ffa05108eef851d869888cb4d816bcae7","region4_salles-c7934f0678e9.aec":"c7934f0678e9ce846bb3412ddbf4497aed4d9c01287f382ada5c69bab705fd76","region4_vie-99bd98143f2e.aec":"99bd98143f2e8a4791f67ca4e9ad1debfb082112c694924813e1f551714de78e","region4_ville-d295b3fc98ba.aec":"d295b3fc98ba211dce40a8bf88abe245a6a2a116e24b5aaa47ce15cd287c2f8b"}
+          def http(path,method="GET",timeout=30):
+              return urllib.request.urlopen(urllib.request.Request(SITE+path,method=method,headers={"Cache-Control":"no-cache","Accept-Encoding":"identity","User-Agent":"AERION-recette"}),timeout=timeout)
+          def read(path):
+              with http(path) as r: return r.read()
+          def check_ws():
+              k=base64.b64encode(os.urandom(16)).decode()
+              with socket.create_connection((HOST,443),timeout=8) as tcp:
+                  with ssl.create_default_context().wrap_socket(tcp,server_hostname=HOST) as s:
+                      s.sendall((f"GET /ws HTTP/1.1\r\nHost: {HOST}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {k}\r\n\r\n").encode())
+                      buf=b""
+                      while b"\r\n\r\n" not in buf and len(buf)<16384:
+                          d=s.recv(4096)
+                          if not d: break
+                          buf+=d
+                      assert b" 101 " in buf.split(b"\r\n")[0], "WebSocket ne répond pas 101"
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          for attempt in range(1,49):
+              try:
+                  raw=read("colis/colis.json")
+                  assert sha(raw)==HASHES["colis/colis.json"],"ancien manifeste encore en ligne"
+                  check_ws()
+                  print("MANIFESTE 0.30.0 et WebSocket 101 en ligne",flush=True)
+                  break
+              except Exception as e:
+                  print(f"Attente bascule : {attempt} ({type(e).__name__})",flush=True)
+                  time.sleep(15)
+          else: raise SystemExit("BASCULE NON CONFIRMEE")
+          m=json.loads(raw); assert len(m)==137
+          print("R3",sum(n.startswith("region3") for n in m),"R4",sum(n.startswith("region4") for n in m),flush=True)
+          for path,wanted in HASHES.items():
+              data=read(path)
+              assert sha(data)==wanted,path+" différent"
+              print("HTTP empreinte OK",path,len(data),flush=True)
+          def head(item):
+              key,v=item
+              f=v["f"]; assert re.fullmatch(r"[a-zA-Z0-9_]+-[0-9a-f]{12}\.aec",f)
+              with http("colis/"+f,"HEAD") as r:
+                  assert r.status==200 and int(r.headers["Content-Length"])==v["t"],key+" absent ou taille incorrecte"
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              list(pool.map(head,m.items()))
+          print("HTTP HEAD 137/137 colis, tailles exactes",flush=True)
+          for f,wanted in REGIONS.items():
+              b=read("colis/"+f)
+              assert sha(b)==wanted, f+" non conforme"
+              print("COLIS R34 SHA256 OK",f,len(b),flush=True)
+          for i in range(3):
+              time.sleep(12)
+              assert sha(read("colis/colis.json"))==HASHES["colis/colis.json"]
+              check_ws()
+          print("BILAN PRODUCTION 0.30.0 : manifeste, runtime, 137 colis, 9 colis R3/R4 et WebSocket public confirmés",flush=True)
+          PY
