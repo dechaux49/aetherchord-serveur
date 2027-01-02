@@ -1,0 +1,64 @@
+name: AERION - préserver les téléchargements historiques pendant R34
+on:
+  push:
+    branches: [preparation-r34-transfert]
+    paths: ['.github/workflows/conserver-applications-r34.yml']
+permissions:
+  contents: write
+jobs:
+  conserver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 22f552ac6beffc951f0e95de667a872e0597c424
+          fetch-depth: 1
+      - name: Conserver exclusivement les applications et colis déjà publiés par Claude
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_REPOSITORY" = dechaux49/aetherchord-serveur
+          test "$(git rev-parse HEAD)" = 22f552ac6beffc951f0e95de667a872e0597c424
+          old=e8fa975aca6ace56b2401e51a5a1c1b3e96c9856
+          git fetch --depth 1 origin "$old"
+          test "$(git rev-parse FETCH_HEAD)" = "$old"
+          git checkout "$old" -- web/appli
+          git show "$old:web/colis/colis.json" > "$RUNNER_TEMP/ancien.json"
+          python3 - "$old" "$RUNNER_TEMP/ancien.json" <<'PY'
+          import json, pathlib, re, subprocess, sys
+          old,manifest=sys.argv[1:]
+          n=0
+          for v in json.load(open(manifest)).values():
+              f=v["f"]
+              assert re.fullmatch(r"[a-zA-Z0-9_]+-[0-9a-f]{12}\.aec",f)
+              p=pathlib.Path("web/colis")/f
+              if not p.exists():
+                  subprocess.run(["git","checkout",old,"--",str(p)],check=True)
+                  n+=1
+          print("Colis de transition historiques conservés :",n)
+          PY
+          echo '62aa6576b93c0146934348121308f696f5c0416faef4044db8e7ea972ccfd434  web/colis/colis.json' | sha256sum -c -
+          echo '98ecb3b03860fa9caaaff08798185e07bae6175876cad3aed8d9a88e82035ae9  web/index.html' | sha256sum -c -
+          { find web -type f -print0; printf '%s\0' aetherchord.pck.gz aetherchord.pck.sha256 VERSION; } | sort -z | xargs -0 sha256sum > RELEASE_SHA256SUMS
+          sha256sum --strict -c --quiet RELEASE_SHA256SUMS
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p=Path("README.md"); s=p.read_text()
+          m=re.search(r"(?m)^v\d+\.\d+\.\d+ \(", s)
+          if m:
+              p.write_text(s[:m.start()]+"v0.30.0 — Marches de Fer et Aube-Rive : mise à jour Web et serveur ; installateurs Android/Windows antérieurs conservés en attendant leur fabrication 0.30.0.\n\n"+s[m.start():])
+          PY
+          git add -- web/appli web/colis RELEASE_SHA256SUMS README.md
+          python3 - <<'PY'
+          import subprocess
+          paths=subprocess.check_output(["git","diff","--cached","--name-only","-z"]).decode().split("\0")
+          assert all(not n or n in {"RELEASE_SHA256SUMS","README.md"} or n.startswith("web/appli/") or n.startswith("web/colis/") for n in paths)
+          print("OK restauration des seuls fichiers de distribution précédents")
+          PY
+          git config user.name "AERION - intégration vérifiée"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "AERION 0.30.0 : conserver les installateurs et colis de la version précédente"
+          git push origin HEAD:refs/heads/retouche-r34-conservation
+          echo 'BILAN préparation de conservation terminée, sans toucher main'
