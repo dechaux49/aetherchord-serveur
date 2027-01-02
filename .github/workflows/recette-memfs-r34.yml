@@ -112,7 +112,11 @@ jobs:
                       # Real workers and actual browser filesystem. Pair simultaneous requests; then inspect exact digest and alias.
                       execute(r,"for(const n of arguments[0]) AERION_COLIS.demander(n,true);", [names[:4]])
                       check="return (window.__aerionQA||[]).filter(q=>q.hash)"
-                      records=wait(lambda: (v if len(v:=execute(r,check))>=4 else None),180)
+                      wanted={"/colis/"+n+".pck" for n in names[:4]}
+                      def all_regions():
+                          records=execute(r,check)
+                          return records if wanted<={q["path"] for q in records} else None
+                      records=wait(all_regions,180)
                       data={}
                       for n in names[:4]:
                           rec=[x for x in records if x["path"]=="/colis/"+n+".pck"][-1]
