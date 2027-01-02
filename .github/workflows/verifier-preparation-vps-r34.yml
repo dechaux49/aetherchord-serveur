@@ -1,0 +1,28 @@
+name: AERION - attendre le témoin réel de préparation du VPS
+on:
+  push:
+    branches: [preparation-r34-transfert]
+    paths: ['.github/workflows/verifier-preparation-vps-r34.yml']
+permissions: {}
+jobs:
+  verifier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - name: Attendre l'installation effective de l'outil, sans changer le serveur
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for i in $(seq 1 48); do
+            if curl -fsS --connect-timeout 8 --max-time 12 "https://jeu.castawayminer.com/preparation-r34.json?controle=$i" -o /tmp/prep.json 2>/dev/null &&
+              python3 -c 'import json; d=json.load(open("/tmp/prep.json")); assert d=={"preparation":"R34","ancienne_version":"0.29.1","outil_decompression":True,"serveur_pret":True}' 2>/dev/null; then
+              echo "TEMOIN VPS REEL OK : outil de décompression installé et serveur 0.29.1 prêt"
+              curl -fsS --max-time 20 https://jeu.castawayminer.com/colis/colis.json -o /tmp/colis.json
+              python3 -c 'import json; d=json.load(open("/tmp/colis.json")); print("Ancien manifeste toujours servi :",len(d),"colis, R4 =",any(k.startswith("region4") for k in d))'
+              exit 0
+            fi
+            echo "Attente du témoin : essai $i"
+            sleep 15
+          done
+          echo "TEMOIN VPS ABSENT après la période de contrôle : ne pas basculer le jeu."
+          exit 1
