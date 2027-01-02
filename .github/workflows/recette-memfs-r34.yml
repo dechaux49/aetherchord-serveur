@@ -1,0 +1,148 @@
+name: AERION - recette MEMFS navigateur sur copie isolée
+on:
+  push:
+    branches: [recette-memfs-r34]
+    paths: ['.github/workflows/recette-memfs-r34.yml']
+permissions: {}
+jobs:
+  recette:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Tester en Chrome WebGL2 des colis publics sur localhost sans compte
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          google-chrome --version
+          chromedriver --version
+          chromedriver --port=9515 >/tmp/aerion-driver.log 2>&1 &
+          DRIVER=$!
+          trap 'kill "$DRIVER" 2>/dev/null || true' EXIT
+          sleep 1
+          python3 -u - <<'PY'
+          import base64, hashlib, http.server, json, os, re, subprocess, tempfile, threading, time, urllib.parse, urllib.request
+          from pathlib import Path
+          SITE="https://jeu.castawayminer.com/"
+          H={"index.html":"98ecb3b03860fa9caaaff08798185e07bae6175876cad3aed8d9a88e82035ae9","index.js":"d95be9d8636dbd2569062b34fdcee246a2da3eac3697367ba47c173f201cb639","colis/colis.json":"62aa6576b93c0146934348121308f696f5c0416faef4044db8e7ea972ccfd434","colis/colis.js":"02e71bad1ccfa23c2ccb8717be7d9ce32e2249b8996c6f44fd83f993a2468646"}
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          cache={}
+          lock=threading.Lock()
+          def read(path):
+              with lock:
+                  if path in cache: return cache[path]
+              with urllib.request.urlopen(urllib.request.Request(SITE+path,headers={"Accept-Encoding":"identity","Cache-Control":"no-cache"}),timeout=50) as r:
+                  data=r.read()
+              if path in H: assert sha(data)==H[path],path
+              with lock: cache[path]=data
+              return data
+          raw={p:read(p) for p in H}
+          manifest=json.loads(raw["colis/colis.json"])
+          names=["region3","region4","region4_ville","region4_vie","fx_commun"]
+          targets={"colis/"+manifest[n]["f"]:manifest[n] for n in names}
+          for p,m in targets.items():
+              b=read(p); assert len(b)==m["t"] and sha(b).startswith(m["f"].rsplit("-",1)[1].split(".")[0])
+          print("REFERENCES 4 fichiers + 5 vrais colis vérifiés",flush=True)
+          def rep(s,a,b):
+              assert s.count(a)==1,a
+              return s.replace(a,b,1)
+          index=raw["index.js"].decode(); loader=raw["colis/colis.js"].decode(); html=raw["index.html"].decode()
+          write='FS.writeFile(path,new Uint8Array(buffer))'
+          owner=r'FS.writeFile(path,new Uint8Array(buffer),{canOwn:prendre===true&&buffer instanceof ArrayBuffer&&/^\/colis\/[a-zA-Z0-9_]+\.pck$/.test(path)})'
+          def variant(candidate):
+              i=index;l=loader
+              if candidate:
+                  i=rep(i,'copy_to_fs:function(path,buffer){','copy_to_fs:function(path,buffer,prendre=false){')
+                  i=rep(i,write,owner)
+                  i=rep(i,'copyToFS: function (path, buffer) {','copyToFS: function (path, buffer, prendre = false) {')
+                  i=rep(i,"this.rtenv['copyToFS'](path, buffer);","this.rtenv['copyToFS'](path, buffer, prendre);")
+                  l=rep(l,'function poser(nom) {','function poser(nom, prendre = false) {')
+                  l=rep(l,"moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom]);","moteur.copyToFS('/colis/' + nom + '.pck', paquets[nom], prendre);")
+                  l=rep(l,"\t\tfinir(d.nom);\n\t\tif (d.nom !== 'base') { poser(d.nom); }","\t\tconst sansAttente = !(attentes[d.nom] || []).length;\n\t\tfinir(d.nom);\n\t\tif (d.nom !== 'base') { poser(d.nom, sansAttente); }")
+              print("CANDIDAT" if candidate else "TEMOIN", "index",sha(i.encode()),"colis",sha(l.encode()),flush=True)
+              # Instrumentation de recette uniquement. Le vrai FS.writeFile et le vrai MEMFS tournent dans WASM/JS.
+              w=owner if candidate else write
+              instr=r""";if(/^\/colis\/(region3|region4|region4_ville|region4_vie|fx_commun)\.pck$/.test(path)){const n=FS.lookupPath(path).node;const v=n.contents.subarray(0,n.usedBytes);const ret={path,bytes:v.byteLength,alias:v.buffer===buffer,ms:performance.now()-__aerionT,hash:null};(window.__aerionQA??=[]).push(ret);crypto.subtle.digest('SHA-256',v).then(d=>ret.hash=Array.from(new Uint8Array(d),x=>x.toString(16).padStart(2,'0')).join(''));window.__aerionRemove=(p)=>FS.unlink(p)}"""
+              i=rep(i,w,'const __aerionT=performance.now();'+w+instr)
+              # Watch genuine loader notifications to know whether the game consumed them; don't modify the return values.
+              l=rep(l,'window.AERION_COLIS = Colis;',"""window.AERION_COLIS = Colis; window.__aerionArrives=[];window.__aerionRates=[];const ar=Colis.arrives,ra=Colis.rater;Colis.arrives=function(){const r=ar.call(this);if(r)window.__aerionArrives.push(r);return r};Colis.rater=function(n){window.__aerionRates.push(n);return ra.call(this,n)};""")
+              # Cache references only in the isolated origin; no file is published.
+              h=html.replace('index.js?v='+H["index.js"][:16],'index.js?v='+sha(i.encode())[:16]).replace('colis.js?v='+H["colis/colis.js"][:16],'colis.js?v='+sha(l.encode())[:16])
+              return {"index.html":h.encode(),"index.js":i.encode(),"colis/colis.js":l.encode()}
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  try:
+                      p=urllib.parse.urlsplit(self.path).path.lstrip("/") or "index.html"
+                      if not re.fullmatch(r"[a-zA-Z0-9_./-]+",p) or ".." in p.split("/") or p.startswith("ws"): self.send_error(404);return
+                      b=self.server.overrides[p] if p in self.server.overrides else read(p)
+                      ext=Path(p).suffix
+                      mime={".html":"text/html; charset=utf-8",".js":"application/javascript",".wasm":"application/wasm",".json":"application/json",".png":"image/png",".webp":"image/webp"}.get(ext,"application/octet-stream")
+                      self.send_response(200);self.send_header("Content-Type",mime);self.send_header("Content-Length",str(len(b)));self.send_header("Cache-Control","no-cache");self.end_headers();self.wfile.write(b)
+                  except (BrokenPipeError,ConnectionResetError): pass
+                  except Exception as e:
+                      print("HTTP TEST",type(e).__name__,self.path[:110],flush=True)
+                      try:self.send_error(502)
+                      except Exception:pass
+              def log_message(self,*a): pass
+          DRIVER="http://127.0.0.1:9515"
+          def req(path,payload=None,method=None):
+              data=None if payload is None else json.dumps(payload).encode()
+              with urllib.request.urlopen(urllib.request.Request(DRIVER+path,data=data,method=method,headers={"Content-Type":"application/json"}),timeout=50) as r:return json.load(r)["value"]
+          def execute(r,s,args=[]):return req(r+"/execute/sync",{"script":s,"args":args})
+          def wait(fn,seconds=100):
+              end=time.monotonic()+seconds
+              while time.monotonic()<end:
+                  x=fn()
+                  if x:return x
+                  time.sleep(.6)
+              raise RuntimeError("Attente sans résultat")
+          def run(candidate):
+              with http.server.ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+                  server.overrides=variant(candidate)
+                  threading.Thread(target=server.serve_forever,daemon=True).start()
+                  s=req("/session",{"capabilities":{"alwaysMatch":{"browserName":"chrome","goog:chromeOptions":{"args":["--headless=new","--no-sandbox","--disable-dev-shm-usage","--use-angle=swiftshader","--enable-unsafe-swiftshader","--window-size=1280,720"]},"goog:loggingPrefs":{"browser":"ALL"},"pageLoadStrategy":"eager"}}})["sessionId"];r="/session/"+s
+                  try:
+                      req(r+"/url",{"url":f"http://127.0.0.1:{server.server_port}/?solo"})
+                      def ready():
+                          x=execute(r,"return {notice:document.getElementById('status-notice')?.innerText||'',ready:!document.getElementById('status')&&!!window.AERION_COLIS&&document.querySelector('canvas')?.width>300}")
+                          if x["notice"]:raise RuntimeError(x["notice"])
+                          return x["ready"]
+                      wait(ready,120)
+                      pic=base64.b64decode(req(r+"/screenshot"));assert len(pic)>20000
+                      print("ECRAN INITIAL",candidate,len(pic),flush=True)
+                      # Real workers and actual browser filesystem. Pair simultaneous requests; then inspect exact digest and alias.
+                      execute(r,"for(const n of arguments[0]) AERION_COLIS.demander(n,true);", [names[:4]])
+                      check="return (window.__aerionQA||[]).filter(q=>q.hash)"
+                      records=wait(lambda: (v if len(v:=execute(r,check))>=4 else None),180)
+                      data={}
+                      for n in names[:4]:
+                          rec=[x for x in records if x["path"]=="/colis/"+n+".pck"][-1]
+                          assert rec["bytes"]==manifest[n]["b"] and rec["hash"].startswith(manifest[n]["e"]),rec
+                          assert rec["alias"]==candidate,rec
+                          data[n]=rec
+                          print("POSE",candidate,n,json.dumps(rec),flush=True)
+                      # Test a waiter (must copy) with a genuine small parcel. It may have been requested by the game already.
+                      prev_small=len([x for x in execute(r,check) if x["path"]=="/colis/fx_commun.pck"])
+                      execute(r,"const n=arguments[0];try{if(AERION_COLIS.etat(n)===3&&window.__aerionRemove)window.__aerionRemove('/colis/'+n+'.pck')}catch(e){} AERION_COLIS.rendre(n);window.__aerionWait=AERION_COLIS.attendre(n).then(b=>{window.__aerionBorrowed=b;return true});", ["fx_commun"])
+                      small=wait(lambda: (items[-1] if len(items:=[x for x in execute(r,check) if x["path"]=="/colis/fx_commun.pck"])>prev_small else None),45)
+                      assert small["hash"].startswith(manifest["fx_commun"]["e"]) and not small["alias"],small
+                      print("ATTENTE protege",candidate,json.dumps(small),flush=True)
+                      # Relinquish one package from actual MEMFS and request the same verified data again.
+                      n="region4";prev=len([x for x in execute(r,check) if x["path"]=="/colis/"+n+".pck"])
+                      execute(r,"window.__aerionRemove('/colis/'+arguments[0]+'.pck');AERION_COLIS.rendre(arguments[0]);AERION_COLIS.demander(arguments[0],true);",[n])
+                      again=wait(lambda: (items[-1] if len(items:=[x for x in execute(r,check) if x["path"]=="/colis/"+n+".pck"])>prev else None),90)
+                      assert again["hash"]==data[n]["hash"] and again["alias"]==candidate,again
+                      print("REPOSE",candidate,n,json.dumps(again),flush=True)
+                      print("APPELS GODOT OBSERVES",candidate,execute(r,"return {arrives:window.__aerionArrives,rates:window.__aerionRates}"),flush=True)
+                      logs=req(r+"/log",{"type":"browser"})
+                      for item in logs:
+                          msg=item.get("message","")
+                          if any(w in msg.lower() for w in ["godot engine","opengl api","colis illisible","runtimeerror","abort(","script error:"]):
+                              print("CONSOLE",candidate,item.get("level"),msg[:450],flush=True)
+                              assert "runtimeerror" not in msg.lower() and "abort(" not in msg.lower() and "colis illisible" not in msg.lower()
+                      return data
+                  finally:
+                      req(r,method="DELETE");server.shutdown()
+          a=run(False);b=run(True)
+          assert all(a[n]["hash"]==b[n]["hash"] for n in a)
+          print("BILAN deux véritables démarrages Chrome WebGL2; pose MEMFS 4/4, reprise, promesse indépendante; hashes identiques. Aucun compte, parcours de jeu ou appareil Android testé.",flush=True)
+          PY
